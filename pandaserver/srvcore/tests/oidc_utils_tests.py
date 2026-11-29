@@ -169,6 +169,50 @@ class TestGetExpectedAudiences(unittest.TestCase):
         self.assertEqual(get_expected_audiences({}, None), [])
 
 
+class TestGetData(unittest.TestCase):
+    def setUp(self) -> None:
+        self.decoder = TokenDecoder()
+        self.log = mock.Mock()
+
+    def _get(self, **kwargs: Any) -> tuple[Any, mock.Mock]:
+        with mock.patch("pandaserver.srvcore.oidc_utils.requests.get", **kwargs) as get:
+            data = self.decoder.get_data(DISCOVERY_URL, self.log)
+        return data, get
+
+    def test_cached_within_refresh_interval(self) -> None:
+        data, get = self._get(return_value=_response({"issuer": ISSUER}))
+        self.assertEqual(data, {"issuer": ISSUER})
+        get.assert_called_once_with(DISCOVERY_URL, timeout=30)
+        data, get = self._get(side_effect=AssertionError("not to be fetched"))
+        self.assertEqual(data, {"issuer": ISSUER})
+
+    def test_refreshed_when_old(self) -> None:
+        self._get(return_value=_response({"issuer": ISSUER}))
+        self.decoder.data[DISCOVERY_URL]["last_update"] -= datetime.timedelta(minutes=11)
+        data, get = self._get(return_value=_response({"issuer": "https://new.example.org/"}))
+        self.assertEqual(data, {"issuer": "https://new.example.org/"})
+        get.assert_called_once()
+
+    def test_fetched_outside_the_lock(self) -> None:
+        def fetch(url: str, timeout: int) -> mock.Mock:
+            # the lock is free while the IdP is asked
+            acquired = self.decoder.lock.acquire(blocking=False)
+            if acquired:
+                self.decoder.lock.release()
+            return _response({"lock_free": acquired})
+
+        data, _ = self._get(side_effect=fetch)
+        self.assertEqual(data, {"lock_free": True})
+
+    def test_failure_raises_and_is_not_cached(self) -> None:
+        with self.assertRaises(requests.ConnectionError):
+            self._get(side_effect=requests.ConnectionError("down"))
+        self.assertTrue(str(self.log.error.call_args.args[0]).startswith("failed to refresh with down"))
+        self.assertNotIn(DISCOVERY_URL, self.decoder.data)
+        data, _ = self._get(return_value=_response({"issuer": ISSUER}))
+        self.assertEqual(data, {"issuer": ISSUER})
+
+
 USER_SUB = "user-uuid"
 USERINFO = {"sub": USER_SUB, "name": "Some User", "preferred_username": "suser"}
 

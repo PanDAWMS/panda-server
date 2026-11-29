@@ -85,20 +85,25 @@ class TokenDecoder:
 
     # get cached data
     def get_data(self, url: str, log_stream: Any) -> Any:
+        with self.lock:
+            entry = self.data.get(url)
+            if entry is not None and naive_utcnow() - entry["last_update"] <= datetime.timedelta(minutes=self.refresh_interval):
+                return entry["data"]
+        # fetched outside the lock, so that a slow IdP does not hold up the other threads of the
+        # process. Threads refreshing the same URL at once each fetch it, and the last one is kept
         try:
-            with self.lock:
-                if url not in self.data or naive_utcnow() - self.data[url]["last_update"] > datetime.timedelta(minutes=self.refresh_interval):
-                    log_stream.debug(f"to refresh {url}")
-                    tmp_data = requests.get(url, timeout=self.timeout).json()
-                    log_stream.debug("refreshed")
-                    self.data[url] = {
-                        "data": tmp_data,
-                        "last_update": naive_utcnow(),
-                    }
-                return self.data[url]["data"]
+            log_stream.debug(f"to refresh {url}")
+            tmp_data = requests.get(url, timeout=self.timeout).json()
+            log_stream.debug("refreshed")
         except Exception as e:
             log_stream.error(f"failed to refresh with {str(e)}")
             raise
+        with self.lock:
+            self.data[url] = {
+                "data": tmp_data,
+                "last_update": naive_utcnow(),
+            }
+        return tmp_data
 
     # decode and verify JWT token
     def deserialize_token(
