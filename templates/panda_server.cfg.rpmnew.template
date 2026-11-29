@@ -281,6 +281,16 @@ auth_config = /opt/panda/etc/panda/auth/
 # a comma-concatenated list of legacy token issuers during transition of token issuer migration
 legacy_token_issuers = None
 
+# directory caching the userinfo of the users of access tokens that carry no name. Not under cache_dir,
+# since the files hold names and emails
+userinfo_cache_dir = /var/cache/panda/userinfo
+
+# hours a cached userinfo is used before it is got again from the IdP
+userinfo_refresh_interval = 24
+
+# timeout in seconds of a request to the userinfo endpoint of the IdP
+userinfo_timeout = 10
+
 
 ##########################
 #

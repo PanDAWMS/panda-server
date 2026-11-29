@@ -1,5 +1,11 @@
 import base64
+import contextlib
 import datetime
+import hashlib
+import json
+import os
+import tempfile
+import time
 from threading import Lock
 from typing import Any
 
@@ -10,6 +16,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicNumbers
 from jwt.exceptions import InvalidTokenError
 from pandacommon.pandautils.PandaUtils import naive_utcnow
+
+from pandaserver.srvcore.exceptions import UserInfoError
 
 
 def decode_value(val: str | bytes) -> int:
@@ -53,6 +61,17 @@ def get_expected_audiences(client_config: dict[str, Any], default_audience: str 
     if isinstance(value, list):
         return [v for v in value if isinstance(v, str)]
     return []
+
+
+def normalize_issuer(issuer: str) -> str:
+    """
+    Normalize an issuer, since access tokens and ID tokens of one IdP may differ in the trailing '/'
+
+    :param issuer: issuer as the token carries it
+
+    :return: issuer without the trailing '/'
+    """
+    return issuer.rstrip("/")
 
 
 # token decoder
@@ -186,6 +205,138 @@ class TokenDecoder:
             return decoded
         except Exception:
             raise
+
+    def get_userinfo(
+        self,
+        access_token: str,
+        client_id: str,
+        auth_config: dict[str, Any],
+        expected_sub: str,
+        log_stream: Any,
+        timeout: int,
+    ) -> dict[str, Any]:
+        """
+        Get the claims about the user of an access token from the userinfo endpoint of the IdP
+
+        :param access_token: serialized access token, already verified by deserialize_token
+        :param client_id: client ID that deserialize_token extracted from the token
+        :param auth_config: auth config of all clients
+        :param expected_sub: sub of the access token, which the response must carry
+        :param log_stream: logger
+        :param timeout: timeout in seconds for the request
+
+        :return: claims of the userinfo response, which include name
+        :raises UserInfoError: when the endpoint is unknown, the request fails, or the response cannot be used
+        """
+        try:
+            oidc_config = self.get_data(auth_config[client_id]["oidc_config_url"], log_stream)
+        except Exception as e:
+            raise UserInfoError(f"failed to get the OIDC configuration: {e}") from e
+        endpoint = oidc_config.get("userinfo_endpoint")
+        if not endpoint:
+            raise UserInfoError("no userinfo_endpoint in the OIDC configuration")
+        # not under self.lock, so that a slow IdP does not hold up the other requests of the process
+        try:
+            response = requests.get(endpoint, headers={"Authorization": f"Bearer {access_token}"}, timeout=timeout)
+            response.raise_for_status()
+            userinfo = response.json()
+        except Exception as e:
+            raise UserInfoError(f"failed to get userinfo from {endpoint}: {e}") from e
+        if not isinstance(userinfo, dict):
+            raise UserInfoError(f"userinfo from {endpoint} is not a JSON object")
+        # the response may be used only when it is about the subject of the token (OIDC Core 5.3.2)
+        if userinfo.get("sub") != expected_sub:
+            raise UserInfoError(f"sub={userinfo.get('sub')} in userinfo differs from the token")
+        if not userinfo.get("name"):
+            raise UserInfoError("no name in userinfo, the token may lack the profile scope")
+        return userinfo
+
+
+class UserInfoCache:
+    """
+    Cache of userinfo responses in a local directory, shared by the processes of a host and kept
+    across their restarts. One file holds the response for one pair of issuer and subject. A file
+    that cannot be read, or written, is logged and taken as a miss, so the cache never refuses a
+    request by itself.
+    """
+
+    def __init__(self, directory: str) -> None:
+        """
+        :param directory: directory of the cache files, made with mode 0700 when it is missing
+        """
+        self.directory = directory
+
+    def _path(self, issuer: str, sub: str) -> str:
+        # a hash rather than sub itself, which is not meant to be a file name
+        key = f"{normalize_issuer(issuer)}\n{sub}"
+        return os.path.join(self.directory, hashlib.sha256(key.encode()).hexdigest() + ".json")
+
+    def _read(self, path: str, issuer: str, sub: str, log_stream: Any) -> dict[str, Any] | None:
+        try:
+            with open(path) as f:
+                entry = json.load(f)
+        except FileNotFoundError:
+            return None
+        except Exception as e:
+            log_stream.warning(f"ignored unreadable userinfo cache {path}: {e}")
+            return None
+        if (
+            not isinstance(entry, dict)
+            or entry.get("iss") != normalize_issuer(issuer)
+            or entry.get("sub") != sub
+            or not isinstance(entry.get("userinfo"), dict)
+            or not isinstance(entry.get("fetched_at"), (int, float))
+        ):
+            log_stream.warning(f"ignored userinfo cache {path} that is not for iss={issuer} sub={sub}")
+            return None
+        return entry
+
+    def get(self, issuer: str, sub: str, max_age: datetime.timedelta, log_stream: Any) -> dict[str, Any] | None:
+        """
+        Get the cached userinfo of a user
+
+        :param issuer: issuer of the token
+        :param sub: subject of the token
+        :param max_age: age beyond which the cached userinfo is not used
+        :param log_stream: logger
+
+        :return: userinfo, or None when it is not cached or is older than max_age
+        """
+        entry = self._read(self._path(issuer, sub), issuer, sub, log_stream)
+        if entry is None or time.time() - entry["fetched_at"] > max_age.total_seconds():
+            return None
+        userinfo: dict[str, Any] = entry["userinfo"]
+        return userinfo
+
+    def put(self, issuer: str, sub: str, userinfo: dict[str, Any], log_stream: Any) -> None:
+        """
+        Cache the userinfo of a user. The file is replaced atomically, so a reader sees either the
+        old or the new one
+
+        :param issuer: issuer of the token
+        :param sub: subject of the token
+        :param userinfo: userinfo response
+        :param log_stream: logger
+        """
+        path = self._path(issuer, sub)
+        try:
+            os.makedirs(self.directory, mode=0o700, exist_ok=True)
+            old_entry = self._read(path, issuer, sub, log_stream)
+            if old_entry is not None and old_entry["userinfo"].get("name") != userinfo.get("name"):
+                log_stream.warning(f"name changed from {old_entry['userinfo'].get('name')} to {userinfo.get('name')} for iss={issuer} sub={sub}")
+            entry = {"iss": normalize_issuer(issuer), "sub": sub, "userinfo": userinfo, "fetched_at": time.time()}
+            # mkstemp makes the file with mode 0600
+            fd, tmp_path = tempfile.mkstemp(dir=self.directory, prefix=".", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump(entry, f)
+                os.replace(tmp_path, path)
+            except Exception:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_path)
+                raise
+        except Exception as e:
+            log_stream.warning(f"failed to write userinfo cache {path}: {e}")
 
 
 # get an access token with client_credentials flow

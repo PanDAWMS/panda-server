@@ -28,3 +28,8 @@ class DBReaderUnavailableError(Exception):
 # raised in an async db_read request when no time is left for the next round trip to the database
 class DBReadDeadlineError(Exception):
     pass
+
+
+# raised when the claims about the user of an access token cannot be got from the userinfo endpoint of the IdP
+class UserInfoError(Exception):
+    pass

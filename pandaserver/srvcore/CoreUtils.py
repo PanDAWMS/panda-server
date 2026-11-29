@@ -339,6 +339,14 @@ class CacheDict:
                     tmp_log.debug(f"""reusing cache #{obj["idx"]}""")
             return obj["obj"]
 
+    def delete(self, name: Any) -> None:
+        """
+        Delete a cache, so that the next get makes the object again
+        :param name: name of cache
+        """
+        with self.lock:
+            self.cache_dict.pop(name, None)
+
 
 # convert datetime to string
 class NonJsonObjectEncoder(json.JSONEncoder):
