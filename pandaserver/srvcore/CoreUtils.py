@@ -315,29 +315,36 @@ class CacheDict:
         self.cleanup(tmp_log)
         with self.lock:
             obj = self.cache_dict.get(name)
-            current = naive_utcnow()
-            if not obj:
+            if obj and naive_utcnow() - obj["last_updated"] <= self.update_interval:
+                tmp_log.debug(f"""reusing cache #{obj["idx"]}""")
+                return obj["obj"]
+            if obj:
+                # update if old
+                tmp_log.debug(f"""updating cache #{obj["idx"]}""")
+                func, args, kwargs = obj["update_func"], obj["update_args"], obj["update_kwargs"]
+            else:
+                func, args, kwargs = update_func, update_args, update_kwargs
+        # made outside the lock, so that a slow update function, e.g. one asking an IdP, does not hold
+        # up the other threads of the process. Threads missing the same name at once each make the
+        # object, and the last one is kept
+        new_obj = func(*args, **kwargs)
+        with self.lock:
+            obj = self.cache_dict.get(name)
+            if obj is None:
                 tmp_log.debug(f"creating new cache #{self.idx}")
-                # create new cache
-                obj = {
-                    "obj": update_func(*update_args, **update_kwargs),
-                    "last_updated": current,
+                self.cache_dict[name] = {
+                    "obj": new_obj,
+                    "last_updated": naive_utcnow(),
                     "update_func": update_func,
                     "update_args": update_args,
                     "update_kwargs": update_kwargs,
                     "idx": self.idx,
                 }
-                self.cache_dict[name] = obj
                 self.idx += 1
             else:
-                # update if old
-                if current - obj["last_updated"] > self.update_interval:
-                    tmp_log.debug(f"""updating cache #{obj["idx"]}""")
-                    obj["obj"] = obj["update_func"](*obj["update_args"], **obj["update_kwargs"])
-                    obj["last_updated"] = current
-                else:
-                    tmp_log.debug(f"""reusing cache #{obj["idx"]}""")
-            return obj["obj"]
+                obj["obj"] = new_obj
+                obj["last_updated"] = naive_utcnow()
+        return new_obj
 
     def delete(self, name: Any) -> None:
         """
