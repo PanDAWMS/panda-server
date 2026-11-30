@@ -2056,18 +2056,11 @@ class JobStandaloneModule(BaseModule):
         comment = " /* DBProxy.insertJobOutputReport */"
         tmp_log = self.create_tagged_logger(comment, f"PandaID={panda_id} attemptNr={attempt_nr}")
         tmp_log.debug("start")
-        # guarded against the caller's own check-then-act race (update_job_output_report() calls
-        # updateJobOutputReport() first and only falls back here when 0 rows were updated) - two
-        # concurrent callers for the same (PandaID, attemptNr) could both see 0 rows updated and
-        # both land here, and a plain INSERT would hit JOB_OUTPUT_REPORT_PK on whichever commits second.
+        # sql to insert
         sqlI = (
             "INSERT INTO {0}.Job_Output_Report "
             "(PandaID, prodSourceLabel, jobStatus, attemptNr, data, timeStamp) "
-            "SELECT :PandaID, :prodSourceLabel, :jobStatus, :attemptNr, :data, :timeStamp FROM dual "
-            "WHERE NOT EXISTS ( "
-            "    SELECT 1 FROM {0}.Job_Output_Report "
-            "    WHERE PandaID=:PandaID AND attemptNr=:attemptNr "
-            ") "
+            "VALUES(:PandaID, :prodSourceLabel, :jobStatus, :attemptNr, :data, :timeStamp) "
         ).format(panda_config.schemaPANDA)
         try:
             retVal = False
@@ -2083,16 +2076,23 @@ class JobStandaloneModule(BaseModule):
                 ":timeStamp": naive_utcnow(),
             }
             self.cur.execute(sqlI + comment, varMap)
-            retVal = bool(self.cur.rowcount > 0)
-            tmp_log.debug("successfully inserted" if retVal else "skip since another caller already inserted it")
+            tmp_log.debug("successfully inserted")
+            retVal = True
             # commit
             if not self._commit():
                 raise RuntimeError("Commit error")
             tmp_log.debug("done")
             return retVal
-        except Exception:
+        except Exception as e:
             # roll back
             self._rollback()
+            # guarded against the caller's own check-then-act race (update_job_output_report() calls
+            # updateJobOutputReport() first and only falls back here when 0 rows were updated) - two
+            # concurrent callers for the same (PandaID, attemptNr) can both land here, and whichever
+            # commits second hits JOB_OUTPUT_REPORT_PK, which just means the row is already there
+            if self.is_unique_violation_exception(e):
+                tmp_log.debug("skip since another caller already inserted it")
+                return retVal
             # error
             self.dump_error_message(tmp_log)
             return retVal
