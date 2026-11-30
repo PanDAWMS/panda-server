@@ -328,6 +328,21 @@ class JediTaskSpec(object):
     def resetChangedList(self) -> None:
         object.__setattr__(self, "_changedAttrs", {})
 
+    # take over the changes made through another copy of the same task
+    def take_over_changes(self, other: "JediTaskSpec") -> None:
+        """
+        Take over the values of the columns changed through another copy of the same task. Shallow copies share
+        the map of changed attributes, so an update with this copy writes those columns too, and would write back
+        the stale values this copy holds for them without this.
+
+        :param other: The other copy of the task.
+        """
+        for attr in self.attributes:
+            if attr in other._changedAttrs:
+                value = getattr(other, attr)
+                object.__setattr__(self, attr, value)
+                self._changedAttrs[attr] = value
+
     # reset changed attribute
     def resetChangedAttr(self, name: str) -> None:
         try:

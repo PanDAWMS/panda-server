@@ -611,9 +611,22 @@ class JobGeneratorThread(WorkerThread):
                     nBrokergeFailed = 0
                     nSubmitSucceeded = 0
                     task_common_dict: dict[str, Any] = {}
+                    # each input comes with its own copy of the task spec, and the next input takes over what
+                    # the previous one changed
+                    previous_task_spec: JediTaskSpec | None = None
+                    # datasets which fail in the job brokerage wait one by one, and whether the task waits as a whole
+                    # is decided after all inputs are done
+                    dataset_failed_in_brokerage = False
+                    # the datasets read in this cycle, which are not counted as left to evaluate
+                    dataset_ids_in_cycle = [tmp_item[2].masterDataset.datasetID for tmp_item in inputList if tmp_item[2].masterDataset is not None]
                     for idxInputList, tmpInputItem in enumerate(inputList):
                         taskSpec: JediTaskSpec
                         taskSpec, cloudName, inputChunk = tmpInputItem
+                        # the status the task had when this cycle started, which every copy holds until it takes over the changes
+                        oldStatus = taskSpec.status
+                        if previous_task_spec is not None:
+                            taskSpec.take_over_changes(previous_task_spec)
+                        previous_task_spec = taskSpec
                         # reset error dialog
                         taskSpec.errorDialog = None
                         # reset map of buildSpec
@@ -633,7 +646,6 @@ class JobGeneratorThread(WorkerThread):
                         jobsSubmitted = False
                         goForward = True
                         taskParamMap = None
-                        oldStatus = taskSpec.status
                         # set when brokerage says the task is only waiting for something it cannot control
                         noFrozenTime = False
                         # extend sandbox lifetime
@@ -700,7 +712,18 @@ class JobGeneratorThread(WorkerThread):
                                 else:
                                     tmpErrStr = f"brokerage failed for {nBrokergeFailed} input datasets when trying {len(inputList)} datasets."
                                     tmpLog.error(f"{tmpErrStr} {taskSpec.get_original_error_dialog()}")
-                                    if nSubmitSucceeded == 0:
+                                    if (
+                                        tmpStat != Interaction.SC_WAITING
+                                        and not inputChunk.isMerging
+                                        and inputChunk.masterDataset is not None
+                                        and self.taskBufferIF.set_dataset_frozen_time_JEDI(taskSpec.jediTaskID, inputChunk.masterDataset.datasetID, True)  # type: ignore[arg-type]  # the id is a column, which is declared optional
+                                    ):
+                                        # the dataset waits by itself while the other datasets are evaluated
+                                        dataset_failed_in_brokerage = True
+                                    elif nSubmitSucceeded == 0:
+                                        # the task waits as a whole, e.g. when it is only waiting for something it cannot
+                                        # control, which the other datasets would wait for too. Also when the dataset could
+                                        # not be marked, since the next cycle would read it again at once
                                         taskSpec.setOnHold()
                                         noFrozenTime = tmpStat == Interaction.SC_WAITING
                                     taskSpec.setErrDiag(tmpErrStr, True)
@@ -898,6 +921,13 @@ class JobGeneratorThread(WorkerThread):
                                     tmpLog.info(f"exec {len(pandaIDsForExec)} jobs with status={retExe}")
                                 jobsSubmitted = True
                                 nSubmitSucceeded += 1
+                                # the dataset is evaluated as usual again
+                                if inputChunk.masterDataset is not None and inputChunk.masterDataset.frozenTime is not None:
+                                    self.taskBufferIF.set_dataset_frozen_time_JEDI(taskSpec.jediTaskID, inputChunk.masterDataset.datasetID, False)  # type: ignore[arg-type]  # the id is a column, which is declared optional
+                                # jobs for a non-merging input end a hold put by an earlier input in this cycle, and the
+                                # status before the hold is not kept, as when the watchdog reactivates a task
+                                if not inputChunk.isMerging and taskSpec.status == "pending":
+                                    taskSpec.oldStatus = None
                                 if inputChunk.isMerging:
                                     # don't change task status by merging
                                     pass
@@ -937,17 +967,36 @@ class JobGeneratorThread(WorkerThread):
                                 taskSpec.setErrDiag(tmpErrStr)
                         elif jobsSubmitted and taskSpec.getNumJumboJobs() is not None and inputChunk.useJumbo is not None:
                             self.taskBufferIF.setUseJumboFlag_JEDI(taskSpec.jediTaskID, "running")  # type: ignore[arg-type]  # the id is a column, which is declared optional
+                        # after all inputs are done, put the task on hold if datasets failed in the job brokerage and none
+                        # is left to evaluate. Otherwise, the next cycle evaluates the others without waiting, as it does
+                        # after jobs are submitted. Datasets are counted only now, since those read in this cycle hold
+                        # their files until resetUnusedFiles_JEDI releases them
+                        waiting_per_dataset = False
+                        if (
+                            idxInputList + 1 == len(inputList)
+                            and dataset_failed_in_brokerage
+                            and nSubmitSucceeded == 0
+                            and taskSpec.status in JediTaskSpec.statusForJobGenerator()
+                        ):
+                            n_datasets_to_evaluate = self.taskBufferIF.count_datasets_to_evaluate_JEDI(taskSpec.jediTaskID, dataset_ids_in_cycle)  # type: ignore[arg-type]  # the id is a column, which is declared optional
+                            if n_datasets_to_evaluate:
+                                waiting_per_dataset = True
+                                tmpLog.info(f"not put on hold since {n_datasets_to_evaluate} datasets are left to evaluate")
+                            else:
+                                taskSpec.setOnHold()
                         # unset lockedBy when all inputs are done for a task
                         setOldModTime = False
                         if idxInputList + 1 == len(inputList):
                             taskSpec.lockedBy = None
                             taskSpec.lockedTime = None
-                            if taskSpec.status in ["running", "scouting"]:
+                            if taskSpec.status in ["running", "scouting"] or waiting_per_dataset:
                                 setOldModTime = True
                         else:
                             taskSpec.lockedBy = self.pid
                             taskSpec.lockedTime = naive_utcnow()
-                        # update task
+                        # update task. While datasets are failing and no jobs are submitted, frozenTime is kept, also by the
+                        # updates for the inputs before the last one, so that the time since the task has been failing
+                        # does not restart every cycle
                         retDB = self.taskBufferIF.updateTask_JEDI(
                             taskSpec,
                             {"jediTaskID": taskSpec.jediTaskID},
@@ -955,6 +1004,7 @@ class JobGeneratorThread(WorkerThread):
                             setOldModTime=setOldModTime,
                             setFrozenTime=not noFrozenTime,
                             updateDEFT=False,
+                            set_frozen_time_without_pending=dataset_failed_in_brokerage and nSubmitSucceeded == 0,
                         )
                         tmpMsg = f"set task_status={taskSpec.status} oldTask={setOldModTime} with {str(retDB)}"
                         if taskSpec.errorDialog:

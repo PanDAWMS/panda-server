@@ -126,6 +126,10 @@ class JediJobGeneratorMsgProcPlugin(BaseMsgProcPlugin):
                 work_queue_name = workQueue.queue_name if workQueue and workQueue.queue_name else ""
                 tmp_params = get_params_to_get_tasks(self.tbIF, self._params_to_get_tasks, vo, prodSourceLabel, work_queue_name, taskSpec.cloud)  # type: ignore[arg-type]  # the id is a column, which is declared optional
                 nFiles = tmp_params["nFiles"]
+                # the message asks to generate jobs now, so the datasets which failed in the job brokerage are evaluated without waiting,
+                # and the task is taken off hold as the watchdog does when reactivating it
+                self.tbIF.clear_dataset_frozen_time_JEDI(task_id)
+                self.tbIF.release_task_on_hold(task_id, "pending")
                 # get inputs
                 tmp_list = self.tbIF.getTasksToBeProcessed_JEDI(self.pid, None, workQueue, None, None, nFiles=nFiles, target_tasks=[task_id])
                 if tmp_list:

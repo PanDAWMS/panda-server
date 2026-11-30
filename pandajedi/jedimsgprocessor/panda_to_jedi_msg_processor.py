@@ -53,6 +53,10 @@ class PandaToJediMsgProcPlugin(BaseMsgProcPlugin):
                     prodSourceLabel = taskSpec.prodSourceLabel
                     # the map is built on first use, so it is there by the time this asks
                     workQueue = self.tbIF.getWorkQueueMap().getQueueWithIDGshare(taskSpec.workQueue_ID, taskSpec.gshare)  # type: ignore[union-attr]
+                    # the message asks to generate jobs now, so the datasets which failed in the job brokerage are evaluated without waiting,
+                    # and the task is taken off hold as the watchdog does when reactivating it
+                    self.tbIF.clear_dataset_frozen_time_JEDI(jediTaskID)
+                    self.tbIF.release_task_on_hold(jediTaskID, "pending")
                     # get inputs
                     tmpList = self.tbIF.getTasksToBeProcessed_JEDI(self.pid, None, workQueue, None, None, nFiles=1000, target_tasks=[jediTaskID])
                     if tmpList:

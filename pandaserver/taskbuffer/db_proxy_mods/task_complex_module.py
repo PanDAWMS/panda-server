@@ -1409,6 +1409,9 @@ class TaskComplexModule(BaseModule):
         insertUnknown: list[str] | None = None,
         setFrozenTime: bool = True,
         setOldModTime: bool = False,
+        # keep frozenTime, the time since when the task has been failing, also while its datasets are failing
+        # in the job brokerage one by one without the task being put on hold
+        set_frozen_time_without_pending: bool = False,
     ) -> tuple[bool, int | None]:
         comment = " /* JediDBProxy.updateTask_JEDI */"
         tmpLog = self.create_tagged_logger(comment, f"jediTaskID={taskSpec.jediTaskID}")
@@ -1458,7 +1461,7 @@ class TaskComplexModule(BaseModule):
                     taskSpec.stateChangeTime = timeNow
                     statusUpdated = True
             # set/unset frozen time
-            if taskSpec.status == "pending" and setFrozenTime:
+            if setFrozenTime and (taskSpec.status == "pending" or set_frozen_time_without_pending):
                 if frozenTime is None:
                     taskSpec.frozenTime = timeNow
             elif taskSpec.status == "assigning":
@@ -1720,6 +1723,8 @@ class TaskComplexModule(BaseModule):
         resource_name: str | None,
         target_tasks: list[int] | None,
         excluded_sites: list[str] | None = None,
+        dataset_frozen_limit: datetime.datetime | None = None,
+        target_task_statuses: list[str] | None = None,
     ) -> list[tuple[Any, ...]]:
         """
         Get tasks and datasets with unprocessed inputs.
@@ -1739,8 +1744,13 @@ class TaskComplexModule(BaseModule):
         :param resource_name: Resource name.
         :param target_tasks: Target task IDs in actual run.
         :param excluded_sites: Sites whose pinned tasks are skipped, e.g. sites the job throttler found saturated.
+        :param dataset_frozen_limit: Datasets which failed in the job brokerage at or after this time are skipped. None to read all datasets.
+        :param target_task_statuses: Statuses the target tasks must be in. None to read them in any status.
         :return: A list of task and dataset attributes.
         """
+        # datasets which have never failed in the job brokerage come first, then those which failed longest ago.
+        # frozenTime is qualified since JEDI_Tasks has the column too
+        sql_order_datasets = "CASE WHEN tabD.frozenTime IS NULL THEN 0 ELSE 1 END,tabD.frozenTime,tabD.datasetID "
         # get tasks/datasets
         if not target_tasks:
             var_map: dict[str, Any] = {":vo": vo}
@@ -1804,6 +1814,9 @@ class TaskComplexModule(BaseModule):
             sql += ") "
             sql += "AND tabD.status IN (:dsStatus1,:dsStatus2) "
             sql += "AND masterID IS NULL "
+            if dataset_frozen_limit is not None:
+                var_map[":dsFrozenLimit"] = dataset_frozen_limit
+                sql += "AND (tabD.frozenTime IS NULL OR tabD.frozenTime<:dsFrozenLimit) "
             if min_priority is not None:
                 var_map[":minPriority"] = min_priority
                 sql += "AND currentPriority>=:minPriority "
@@ -1820,7 +1833,7 @@ class TaskComplexModule(BaseModule):
                 tmp_var_names_str = PROCESS_TYPES_var_str
             sql += f"AND type IN ({tmp_var_names_str}) "
             sql += "AND NOT status IN (:dsOKStatus1,:dsOKStatus2,:dsOKStatus3,:dsOKStatus4,:dsOKStatus5,:dsOKStatus6,:dsOKStatus7)) "
-            sql += "ORDER BY currentPriority DESC,jediTaskID "
+            sql += f"ORDER BY currentPriority DESC,jediTaskID,{sql_order_datasets}"
         else:
             var_map = {}
             if not simulation_with_file_stat:
@@ -1839,6 +1852,10 @@ class TaskComplexModule(BaseModule):
             taskid_var_names_str, taskid_var_map = get_sql_IN_bind_variables(tasks_to_loop, prefix=":jediTaskID")
             sql += f"AND tabT.jediTaskID IN ({taskid_var_names_str}) "
             var_map.update(taskid_var_map)
+            if target_task_statuses is not None:
+                tstat_var_names_str, tstat_var_map = get_sql_IN_bind_variables(target_task_statuses, prefix=":tstat_", value_as_suffix=True)
+                sql += f"AND tabT.status IN ({tstat_var_names_str}) "
+                var_map.update(tstat_var_map)
             sql += f"AND type IN ({PROCESS_TYPES_var_str}) "
             var_map.update(PROCESS_TYPES_var_map)
             sql += "AND masterID IS NULL "
@@ -1849,6 +1866,10 @@ class TaskComplexModule(BaseModule):
             if not simulation_with_file_stat:
                 var_map[":dsStatusRemoved"] = "removed"
                 sql += "AND nFilesToBeUsed > nFilesUsed AND tabD.status<>:dsStatusRemoved "
+            if dataset_frozen_limit is not None:
+                var_map[":dsFrozenLimit"] = dataset_frozen_limit
+                sql += "AND (tabD.frozenTime IS NULL OR tabD.frozenTime<:dsFrozenLimit) "
+            sql += f"ORDER BY tabT.jediTaskID,{sql_order_datasets}"
         # begin transaction
         self.conn.begin()
         self.cur.arraysize = 100000
@@ -1860,6 +1881,71 @@ class TaskComplexModule(BaseModule):
         if not self._commit():
             raise RuntimeError("Commit error")
         return res_list
+
+    # time limit for datasets which failed in the job brokerage
+    def _get_dataset_frozen_limit(self) -> datetime.datetime:
+        """
+        Get the time limit for datasets which failed in the job brokerage. Those which failed at or after
+        the limit are not evaluated, so that each of them waits as long as a pending task waits before it
+        is reactivated, while the other datasets of the task are evaluated.
+
+        :return: The time limit.
+        """
+        if hasattr(self.jedi_config.watchdog, "waitForPending"):
+            wait_minutes = self.jedi_config.watchdog.waitForPending
+        else:
+            wait_minutes = 60
+        # naive_utcnow comes untyped from pandacommon
+        frozen_limit: datetime.datetime = naive_utcnow() - datetime.timedelta(minutes=wait_minutes)
+        return frozen_limit
+
+    # count datasets to be evaluated in the job brokerage
+    def count_datasets_to_evaluate_JEDI(self, jedi_task_id: int, excluded_dataset_ids: list[int]) -> int | None:
+        """
+        Count the datasets of a task which have unprocessed inputs and have not failed in the job brokerage
+        recently, under the same conditions as getTasksToBeProcessed_JEDI reads datasets.
+
+        :param jedi_task_id: JEDI task ID.
+        :param excluded_dataset_ids: Dataset IDs not to count, e.g. those evaluated in the ongoing cycle.
+        :return: The number of datasets, or None in case of failure.
+        """
+        comment = " /* JediDBProxy.count_datasets_to_evaluate_JEDI */"
+        tmp_log = self.create_tagged_logger(comment, f"jediTaskID={jedi_task_id}")
+        tmp_log.debug("start")
+        try:
+            var_map: dict[str, Any] = {
+                ":jediTaskID": jedi_task_id,
+                ":dsStatus1": "ready",
+                ":dsStatus2": "done",
+                ":dsFrozenLimit": self._get_dataset_frozen_limit(),
+            }
+            var_map.update(PROCESS_TYPES_var_map)
+            sql = (
+                f"SELECT COUNT(*) FROM {panda_config.schemaJEDI}.JEDI_Datasets "
+                f"WHERE jediTaskID=:jediTaskID AND type IN ({PROCESS_TYPES_var_str}) AND masterID IS NULL "
+                "AND nFilesToBeUsed>nFilesUsed AND status IN (:dsStatus1,:dsStatus2) "
+                "AND (frozenTime IS NULL OR frozenTime<:dsFrozenLimit) "
+            )
+            if excluded_dataset_ids:
+                ex_var_names_str, ex_var_map = get_sql_IN_bind_variables(excluded_dataset_ids, prefix=":exDatasetID")
+                sql += f"AND datasetID NOT IN ({ex_var_names_str}) "
+                var_map.update(ex_var_map)
+            # begin transaction
+            self.conn.begin()
+            self.cur.execute(sql + comment, var_map)
+            # the count comes off an untyped row
+            n_datasets: int = self.cur.fetchone()[0]
+            # commit
+            if not self._commit():
+                raise RuntimeError("Commit error")
+            tmp_log.debug(f"got {n_datasets} datasets")
+            return n_datasets
+        except Exception:
+            # roll back
+            self._rollback()
+            # error
+            self.dump_error_message(tmp_log)
+            return None
 
     # make dictionaries for tasks and datasets with unprocessed inputs
     @overload
@@ -3201,6 +3287,12 @@ class TaskComplexModule(BaseModule):
         else:
             lock_interval = 10
         time_limit = naive_utcnow() - datetime.timedelta(minutes=lock_interval)
+        # skip datasets which failed in the job brokerage recently, except for dry runs which evaluate all datasets
+        dataset_frozen_limit = None if is_dry_run else self._get_dataset_frozen_limit()
+        # tasks targeted by a message are processed only in the statuses the periodic run reads, so that a task on
+        # hold, paused or throttled is not processed. A pending task is taken off hold before the message is processed.
+        # Dry runs read tasks in any status, e.g. for the task brokerage
+        target_task_statuses = None if is_dry_run else JediTaskSpec.statusForJobGenerator()
         try:
             # attribute for GROUP BY
             if workQueue is not None:
@@ -3229,6 +3321,8 @@ class TaskComplexModule(BaseModule):
                 resource_name,
                 target_tasks,
                 excluded_sites=excluded_sites,
+                dataset_frozen_limit=dataset_frozen_limit,
+                target_task_statuses=target_task_statuses,
             )
 
             # no tasks
@@ -4664,6 +4758,8 @@ class TaskComplexModule(BaseModule):
                 "SET status=:newStatus, errorDialog=:errorDialog, modificationtime=CURRENT_DATE, stateChangeTime=CURRENT_DATE "
                 "WHERE jediTaskID=:jediTaskID AND status=:oldStatus "
             )
+            # sql to let all datasets be evaluated again in the job brokerage
+            sqlDF = f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET frozenTime=NULL WHERE jediTaskID=:jediTaskID AND frozenTime IS NOT NULL "
             # start transaction
             self.conn.begin()
             self.cur.execute(sqlTL + comment, varMap)
@@ -4702,6 +4798,7 @@ class TaskComplexModule(BaseModule):
                         tmpLog.info(f"#ATM #KV jediTaskID={jediTaskID} timeout")
                     else:
                         tmpLog.info(f"#ATM #KV jediTaskID={jediTaskID} action=reactivate")
+                        self.cur.execute(sqlDF + comment, {":jediTaskID": jediTaskID})
                         if is_msg_driven(splitRule):
                             # added msg driven tasks
                             msg_driven_taskid_set.add(jediTaskID)
@@ -4886,10 +4983,10 @@ class TaskComplexModule(BaseModule):
                 "AND keepTrack=:keepTrack AND ((maxAttempt IS NOT NULL AND maxAttempt<=attemptNr) "
                 "OR (maxFailure IS NOT NULL AND maxFailure<=failedAttempt)) "
             )
-            # sql to retry/incexecute datasets
+            # sql to retry/incexecute datasets, letting them be evaluated again in the job brokerage
             sqlRD = (
                 f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets "
-                "SET status=:status,"
+                "SET status=:status,frozenTime=NULL,"
                 "nFilesUsed=(CASE WHEN nFilesUsed-:nDiff-:nRun > 0 THEN nFilesUsed-:nDiff-:nRun ELSE 0 END),"
                 "nFilesFailed=(CASE WHEN nFilesFailed-:nDiff > 0 THEN nFilesFailed-:nDiff ELSE 0 END) "
                 "WHERE jediTaskID=:jediTaskID AND datasetID=:datasetID "
