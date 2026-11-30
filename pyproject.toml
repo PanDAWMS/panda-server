@@ -192,6 +192,7 @@ module = [
     "pandaserver.workflow.tests.*",
     "pandajedi.jedibrokerage.tests.*",
     "pandajedi.jedidog.tests.*",
+    "pandajedi.jediorder.tests.*",
 ]
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
