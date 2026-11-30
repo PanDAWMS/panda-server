@@ -90,6 +90,7 @@ schemaPANDA: str
 schemaPANDAARCH: str
 token_audience: str
 token_cache_config: str
+userinfo_cache_dir: str
 wn_script_base_url: str
 
 db_read_call_timeout: int
@@ -104,6 +105,8 @@ nrun_snum: int
 pserverport: int
 pserverportcache: int
 pserverporthttp: int
+userinfo_refresh_interval: int
+userinfo_timeout: int
 
 configurator_use_cert: bool
 cursor_dump: bool
@@ -239,6 +242,14 @@ if tmpSelf.__dict__["legacy_token_issuers"]:
     tmpSelf.__dict__["legacy_token_issuers"] = tmpSelf.__dict__["legacy_token_issuers"].split(",")
 else:
     tmpSelf.__dict__["legacy_token_issuers"] = None
+# userinfo of the users of access tokens that carry no name: the directory caching it, the hours
+# it is used for before being got again, and the timeout in seconds of the request to the IdP
+if "userinfo_cache_dir" not in tmpSelf.__dict__:
+    tmpSelf.__dict__["userinfo_cache_dir"] = "/var/cache/panda/userinfo"
+if "userinfo_refresh_interval" not in tmpSelf.__dict__:
+    tmpSelf.__dict__["userinfo_refresh_interval"] = 24
+if "userinfo_timeout" not in tmpSelf.__dict__:
+    tmpSelf.__dict__["userinfo_timeout"] = 10
 tmpSelf.__dict__["production_dns"] = [x for x in tmpSelf.__dict__.get("production_dns", "").split(",") if x]
 tmpSelf.__dict__["pilot_owners"] = [x for x in tmpSelf.__dict__.get("pilot_owners", "").split(",") if x]
 tmpSelf.__dict__["auth_policies"] = {}

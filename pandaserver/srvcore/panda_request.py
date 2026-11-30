@@ -6,11 +6,14 @@ if panda_config.token_authType is None:
 elif panda_config.token_authType == "scitokens":
     import scitokens
 else:
-    from pandaserver.srvcore.oidc_utils import TokenDecoder
+    from pandaserver.srvcore.oidc_utils import TokenDecoder, UserInfoCache
 
     token_decoder = TokenDecoder()
+    userinfo_cache = UserInfoCache(panda_config.userinfo_cache_dir)
 
+import datetime
 import traceback
+from collections.abc import Mapping
 from typing import Any
 
 import jwt
@@ -18,16 +21,80 @@ import jwt
 cache_dict = CacheDict()
 
 
+def make_dn_from_claims(claims: Mapping[str, Any]) -> str:
+    """
+    Make the DN standing for a user from the name and preferred_username claims, the same way for
+    an ID token, a SciToken and a userinfo response, so that a user gets one DN whichever was used
+
+    :param claims: claims that include name
+
+    :return: DN such as "Firstname Lastname/CN=nickname:username"
+    """
+    dn = " ".join([t[:1].upper() + t[1:].lower() for t in str(claims["name"]).split()])
+    if "preferred_username" in claims:
+        dn += f"/CN=nickname:{claims['preferred_username']}"
+    return dn
+
+
+def needs_userinfo(token: Mapping[str, Any]) -> bool:
+    """
+    Check if the user of a decoded OIDC token is to be got from the userinfo endpoint. That is an
+    access token on behalf of a user that carries no name. An ID token has name, the endpoint
+    answers only a token with the openid scope, and a client_credentials token has no user behind
+    it. The last is told by sub being the client itself, which holds for INDIGO IAM but not for
+    every IdP, e.g. Keycloak gives the UUID of a service account
+
+    :param token: claims of a decoded OIDC token
+
+    :return: True if the userinfo endpoint is to be asked
+    """
+    if "name" in token:
+        return False
+    scope = token.get("scope")
+    if not isinstance(scope, str) or "openid" not in scope.split():
+        return False
+    return token.get("sub") != token.get("extracted_client_id")
+
+
+def resolve_userinfo(serialized_token: str, token: Mapping[str, Any], tmp_log: Any) -> dict[str, Any]:
+    """
+    Get the userinfo of the user of an access token, from the cache while it is fresh, otherwise
+    from the IdP and caching it
+
+    :param serialized_token: serialized access token
+    :param token: claims of the access token, decoded and verified
+    :param tmp_log: logger
+
+    :return: userinfo, which includes name
+    :raises UserInfoError: when the IdP does not give a usable userinfo
+    """
+    issuer = str(token["iss"])
+    sub = str(token["sub"])
+    max_age = datetime.timedelta(hours=panda_config.userinfo_refresh_interval)
+    userinfo = userinfo_cache.get(issuer, sub, max_age, tmp_log)
+    if userinfo is not None:
+        tmp_log.debug(f"userinfo from cache for iss={issuer} sub={sub}")
+        return userinfo
+    userinfo = token_decoder.get_userinfo(serialized_token, token["extracted_client_id"], panda_config.auth_config, sub, tmp_log, panda_config.userinfo_timeout)
+    tmp_log.debug(f"userinfo from IdP for iss={issuer} sub={sub}")
+    userinfo_cache.put(issuer, sub, userinfo, tmp_log)
+    return userinfo
+
+
 # decode token
 def decode_token(serialized_token: str, env: dict[str, Any], tmp_log: Any) -> dict[str, Any]:
     authenticated = False
     message_str = None
+    # False for a decision made on a transient failure, which is not to be reused
+    cacheable = True
     # every entry becomes an environment variable for the subprocess, so the values are
     # strings even where the name they came from could have been None
     subprocess_env: dict[str, str] = {}
     # either an OIDC claim map or a scitokens SciToken, depending on which decoder the
     # configuration selected at import time
     token: Any
+    # claims about the user of an access token without name, from the userinfo endpoint
+    userinfo: dict[str, Any] | None = None
     try:
         vo = None
         role = None
@@ -45,7 +112,9 @@ def decode_token(serialized_token: str, env: dict[str, Any], tmp_log: Any) -> di
                 raise ValueError("no HTTP_ORIGIN to identify the VO")
             # only vo.role for auth filename which is a key of auth_vo_dict
             vo_role = vo.replace(":", ".")
-            token = token_decoder.deserialize_token(serialized_token, panda_config.auth_config, vo, tmp_log, panda_config.legacy_token_issuers)
+            token = token_decoder.deserialize_token(
+                serialized_token, panda_config.auth_config, vo, tmp_log, panda_config.legacy_token_issuers, default_audience=panda_config.token_audience
+            )
             # extract role
             if "vo" in token:
                 vo_raw = token["vo"]  # Original input value of vo
@@ -124,6 +193,18 @@ def decode_token(serialized_token: str, env: dict[str, Any], tmp_log: Any) -> di
                             break
                     if not authenticated:
                         message_str = f"Not a member of the {vo} group"
+            # the user of an access token without name. Groups and roles above stay those of the
+            # token. Not needed when the DN comes from x509
+            if authenticated and "SSL_CLIENT_S_DN" not in env and needs_userinfo(token):
+                try:
+                    userinfo = resolve_userinfo(serialized_token, token, tmp_log)
+                except Exception as e:
+                    # refused rather than taking sub as the DN, which would make a user named by the UUID
+                    authenticated = False
+                    cacheable = False
+                    message_str = (
+                        f"failed to get userinfo: {str(e)} : client_id={token.get('extracted_client_id')} iss={token.get('iss')} sub={token.get('sub')}"
+                    )
         else:
             token = scitokens.SciToken.deserialize(serialized_token, audience=panda_config.token_audience)
 
@@ -140,9 +221,9 @@ def decode_token(serialized_token: str, env: dict[str, Any], tmp_log: Any) -> di
             # use sub and scope as DN and FQAN
             if "SSL_CLIENT_S_DN" not in env:
                 if "name" in token:
-                    subprocess_env["SSL_CLIENT_S_DN"] = " ".join([t[:1].upper() + t[1:].lower() for t in str(token["name"]).split()])
-                    if "preferred_username" in token:
-                        subprocess_env["SSL_CLIENT_S_DN"] += f"/CN=nickname:{token['preferred_username']}"
+                    subprocess_env["SSL_CLIENT_S_DN"] = make_dn_from_claims(token)
+                elif userinfo is not None:
+                    subprocess_env["SSL_CLIENT_S_DN"] = make_dn_from_claims(userinfo)
                 else:
                     subprocess_env["SSL_CLIENT_S_DN"] = str(token["sub"])
                 i = 0
@@ -164,7 +245,7 @@ def decode_token(serialized_token: str, env: dict[str, Any], tmp_log: Any) -> di
         message_str = f"Invalid token. {str(e)}"
     except Exception as e:
         message_str = f"Token decode failure. {str(e)} {traceback.format_exc()}"
-    return {"authenticated": authenticated, "message": message_str, "subprocess_env": subprocess_env}
+    return {"authenticated": authenticated, "message": message_str, "subprocess_env": subprocess_env, "cacheable": cacheable}
 
 
 # PanDA request object
@@ -189,6 +270,9 @@ class PandaRequest:
                 serialized_token = env["HTTP_AUTHORIZATION"].split()[1]
                 decision_key = f"""{serialized_token} : {env.get("HTTP_ORIGIN", None)} : {env.get("SSL_CLIENT_S_DN", None)}"""
                 cached_decision = cache_dict.get(decision_key, tmp_log, decode_token, serialized_token, env, tmp_log)
+                if not cached_decision["cacheable"]:
+                    # so that the next request with the token is decided again
+                    cache_dict.delete(decision_key)
                 self.authenticated = cached_decision["authenticated"]
                 self.message = cached_decision["message"]
                 if self.message:

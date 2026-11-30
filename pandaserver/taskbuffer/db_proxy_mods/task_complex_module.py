@@ -677,8 +677,7 @@ class TaskComplexModule(BaseModule):
                 elif not (
                     taskStatus in JediTaskSpec.statusToUpdateContents()
                     or (
-                        taskStatus in ["running", "ready", "scouting", "assigning", "pending"]
-                        and taskSpec.oldStatus not in ["defined"]
+                        JediTaskSpec.can_update_contents_dynamic(taskStatus, taskSpec.oldStatus)
                         and (datasetState == "mutable" or datasetSpec.state == "mutable" or datasetSpec.isSeqNumber())
                     )
                 ):
@@ -987,7 +986,11 @@ class TaskComplexModule(BaseModule):
                                             maxSizePerJob += InputChunk.defaultOutputSize
                                             maxSizePerJob += taskSpec.getWorkDiskSize()
                                         else:
-                                            if useScout:
+                                            if taskSpec.useLocalIO():
+                                                # JobSplitter cuts jobs that copy their inputs to scratch at the site's scratch
+                                                # disk, so the sizes for direct IO below would take one chunk for many of its jobs
+                                                maxSizePerJob = InputChunk.get_max_size_local_io(taskSpec, useScout) * 1024 * 1024
+                                            elif useScout:
                                                 maxSizePerJob = InputChunk.maxInputSizeScouts * 1024 * 1024
                                             else:
                                                 maxSizePerJob = InputChunk.maxInputSizeAvalanche * 1024 * 1024
