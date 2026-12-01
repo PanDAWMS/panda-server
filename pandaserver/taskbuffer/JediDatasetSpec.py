@@ -70,6 +70,7 @@ class JediDatasetSpec(object):
         "templateID",
         "nFilesWaiting",
         "nFilesMissing",
+        "lastFrozenTime",
     )
 
     # Column types, taken from the Oracle schema of ATLAS_PANDA.JEDI_DATASETS (panda-database
@@ -112,6 +113,7 @@ class JediDatasetSpec(object):
     templateID: int | None
     nFilesWaiting: int | None
     nFilesMissing: int | None
+    lastFrozenTime: datetime.datetime | None
     # attributes which have 0 by default
     _zeroAttrs = ()
     # attributes to force update

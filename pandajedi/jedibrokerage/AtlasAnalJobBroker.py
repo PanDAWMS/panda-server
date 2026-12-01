@@ -578,6 +578,12 @@ class AtlasAnalJobBroker(JobBrokerBase):
         #     only as VP replicas, the 1st loop moves on to the 2nd loop for any task
         scan_site_list_loops = [(copy.copy(scanSiteList), True)]
         wait_for_sites_to_recover = True
+        # the brokerage has been failing since the task or the dataset started failing, whichever is earlier. The time
+        # of the task is unset whenever jobs are submitted for another dataset, so the dataset keeps its own
+        frozen_time_list = [taskSpec.frozenTime]
+        if inputChunk.masterDataset is not None:
+            frozen_time_list.append(inputChunk.masterDataset.frozenTime)
+        failing_since = min((t for t in frozen_time_list if t is not None), default=None)
         if len(inputChunk.getDatasets()) > 0:
             task_prio_cutoff_for_input_data_motion = 2000
             tmp_msg = "even if all candidates in the 1st loop have only temporary problems, the 2nd loop is used without waiting for them to recover due to "
@@ -587,10 +593,11 @@ class AtlasAnalJobBroker(JobBrokerBase):
             elif io_intensity_cutoff and taskSpec.ioIntensity and io_intensity_cutoff >= taskSpec.ioIntensity:
                 wait_for_sites_to_recover = False
                 tmp_msg += f"low ioIntensity {taskSpec.ioIntensity} is less than or equal to {io_intensity_key} ({io_intensity_cutoff})"
-            elif loc_check_timeout_val and taskSpec.frozenTime and naive_utcnow() - taskSpec.frozenTime > datetime.timedelta(hours=loc_check_timeout_val):
+            elif loc_check_timeout_val and failing_since and naive_utcnow() - failing_since > datetime.timedelta(hours=loc_check_timeout_val):
                 wait_for_sites_to_recover = False
-                tmp_msg += "check timeout (last successful cycle at {} was more than {} ({}hrs) ago)".format(
-                    taskSpec.frozenTime, loc_check_timeout_key, loc_check_timeout_val
+                tmp_msg += (
+                    f"check timeout (the task or the dataset has been failing since {failing_since}, "
+                    f"more than {loc_check_timeout_key} ({loc_check_timeout_val}hrs) ago)"
                 )
             if not remote_source_available:
                 tmpLog.info(remote_source_msg)
@@ -603,7 +610,7 @@ class AtlasAnalJobBroker(JobBrokerBase):
                     tmpLog.info(tmp_msg)
                 else:
                     if loc_check_timeout_val:
-                        failing_str = f"failing since {taskSpec.frozenTime}" if taskSpec.frozenTime else "not failing so far"
+                        failing_str = f"failing since {failing_since}" if failing_since else "not failing so far"
                         wait_limit_str = f"for up to {loc_check_timeout_key}={loc_check_timeout_val}hrs since the brokerage started failing ({failing_str})"
                     else:
                         wait_limit_str = f"without time limit since {loc_check_timeout_key} is not set"

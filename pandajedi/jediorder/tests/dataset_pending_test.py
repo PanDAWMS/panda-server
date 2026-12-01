@@ -1,7 +1,7 @@
 """
 Offline check of how JobGenerator puts a task on hold when its datasets fail in the job brokerage.
 
-A dataset which fails waits by itself, marked with its own frozenTime, while the other datasets of
+A dataset which fails waits by itself, marked with its own lastFrozenTime, while the other datasets of
 the task are evaluated in the next cycle without waiting. The task is put on hold only when none
 of its datasets is left to evaluate, or when the brokerage says the whole task is waiting. The
 inputs of one task come with shallow copies of the task spec, which share one map of changed
