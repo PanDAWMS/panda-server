@@ -509,23 +509,27 @@ class TaskStandaloneModule(BaseModule):
             self.dump_error_message(tmpLog)
             return 0
 
-    # set or unset the time when a dataset failed in the job brokerage
+    # set or unset the times when a dataset failed in the job brokerage
     def set_dataset_frozen_time_JEDI(self, jedi_task_id: int, dataset_id: int, frozen: bool) -> bool:
         """
-        Set or unset frozenTime of a dataset, the time when it failed in the job brokerage. getTasksToBeProcessed_JEDI
-        skips the dataset for a while after the time, while the other datasets of the task are evaluated.
+        Set or unset the times when a dataset failed in the job brokerage. lastFrozenTime is set every time it fails,
+        and getTasksToBeProcessed_JEDI skips the dataset for a while after it, while the other datasets of the task are
+        evaluated. frozenTime keeps when it failed first, from which the job brokerage counts how long it has been failing.
 
         :param jedi_task_id: JEDI task ID.
         :param dataset_id: Dataset ID.
-        :param frozen: True to set the current time, False to unset it.
+        :param frozen: True to set the current time, False to unset both times.
         :return: True if succeeded, False otherwise.
         """
         comment = " /* JediDBProxy.set_dataset_frozen_time_JEDI */"
         tmp_log = self.create_tagged_logger(comment, f"jediTaskID={jedi_task_id} datasetID={dataset_id}")
         tmp_log.debug(f"start frozen={frozen}")
         try:
-            new_value = "CURRENT_DATE" if frozen else "NULL"
-            sql = f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET frozenTime={new_value} WHERE jediTaskID=:jediTaskID AND datasetID=:datasetID "
+            if frozen:
+                sql_set = "lastFrozenTime=CURRENT_DATE,frozenTime=COALESCE(frozenTime,CURRENT_DATE)"
+            else:
+                sql_set = "frozenTime=NULL,lastFrozenTime=NULL"
+            sql = f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET {sql_set} WHERE jediTaskID=:jediTaskID AND datasetID=:datasetID "
             # begin transaction
             self.conn.begin()
             self.cur.execute(sql + comment, {":jediTaskID": jedi_task_id, ":datasetID": dataset_id})
@@ -541,11 +545,12 @@ class TaskStandaloneModule(BaseModule):
             self.dump_error_message(tmp_log)
             return False
 
-    # unset the time when datasets failed in the job brokerage for all datasets of a task
+    # unset the time when datasets last failed in the job brokerage for all datasets of a task
     def clear_dataset_frozen_time_JEDI(self, jedi_task_id: int) -> bool:
         """
-        Unset frozenTime of all datasets of a task, so that the datasets which failed in the job brokerage are
-        evaluated again without waiting, e.g. when a message asks to generate jobs for the task.
+        Unset lastFrozenTime of all datasets of a task, so that the datasets which failed in the job brokerage are
+        evaluated again without waiting, e.g. when a message asks to generate jobs for the task. frozenTime is kept,
+        since the datasets are still failing until jobs are submitted for them.
 
         :param jedi_task_id: JEDI task ID.
         :return: True if succeeded, False otherwise.
@@ -554,7 +559,7 @@ class TaskStandaloneModule(BaseModule):
         tmp_log = self.create_tagged_logger(comment, f"jediTaskID={jedi_task_id}")
         tmp_log.debug("start")
         try:
-            sql = f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET frozenTime=NULL WHERE jediTaskID=:jediTaskID AND frozenTime IS NOT NULL "
+            sql = f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET lastFrozenTime=NULL WHERE jediTaskID=:jediTaskID AND lastFrozenTime IS NOT NULL "
             # begin transaction
             self.conn.begin()
             self.cur.execute(sql + comment, {":jediTaskID": jedi_task_id})
@@ -3047,8 +3052,10 @@ class TaskStandaloneModule(BaseModule):
                 "SET status=oldStatus,oldStatus=NULL,errorDialog=NULL "
                 "WHERE jediTaskID=:jediTaskID AND status=:status AND lockedBy IS NULL "
             )
-            # sql to let all datasets be evaluated again in the job brokerage
-            sql_reset_datasets = f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET frozenTime=NULL WHERE jediTaskID=:jediTaskID AND frozenTime IS NOT NULL "
+            # sql to let all datasets be evaluated again in the job brokerage. frozenTime is kept since they are still failing
+            sql_reset_datasets = (
+                f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET lastFrozenTime=NULL WHERE jediTaskID=:jediTaskID AND lastFrozenTime IS NOT NULL "
+            )
             # start transaction
             self.conn.begin()
             var_map = {":jediTaskID": jedi_task_id}

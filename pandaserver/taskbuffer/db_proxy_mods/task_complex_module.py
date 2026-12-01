@@ -1748,9 +1748,8 @@ class TaskComplexModule(BaseModule):
         :param target_task_statuses: Statuses the target tasks must be in. None to read them in any status.
         :return: A list of task and dataset attributes.
         """
-        # datasets which have never failed in the job brokerage come first, then those which failed longest ago.
-        # frozenTime is qualified since JEDI_Tasks has the column too
-        sql_order_datasets = "CASE WHEN tabD.frozenTime IS NULL THEN 0 ELSE 1 END,tabD.frozenTime,tabD.datasetID "
+        # datasets not waiting after a failure in the job brokerage come first, then those which last failed longest ago
+        sql_order_datasets = "CASE WHEN tabD.lastFrozenTime IS NULL THEN 0 ELSE 1 END,tabD.lastFrozenTime,tabD.datasetID "
         # get tasks/datasets
         if not target_tasks:
             var_map: dict[str, Any] = {":vo": vo}
@@ -1816,7 +1815,7 @@ class TaskComplexModule(BaseModule):
             sql += "AND masterID IS NULL "
             if dataset_frozen_limit is not None:
                 var_map[":dsFrozenLimit"] = dataset_frozen_limit
-                sql += "AND (tabD.frozenTime IS NULL OR tabD.frozenTime<:dsFrozenLimit) "
+                sql += "AND (tabD.lastFrozenTime IS NULL OR tabD.lastFrozenTime<:dsFrozenLimit) "
             if min_priority is not None:
                 var_map[":minPriority"] = min_priority
                 sql += "AND currentPriority>=:minPriority "
@@ -1868,7 +1867,7 @@ class TaskComplexModule(BaseModule):
                 sql += "AND nFilesToBeUsed > nFilesUsed AND tabD.status<>:dsStatusRemoved "
             if dataset_frozen_limit is not None:
                 var_map[":dsFrozenLimit"] = dataset_frozen_limit
-                sql += "AND (tabD.frozenTime IS NULL OR tabD.frozenTime<:dsFrozenLimit) "
+                sql += "AND (tabD.lastFrozenTime IS NULL OR tabD.lastFrozenTime<:dsFrozenLimit) "
             sql += f"ORDER BY tabT.jediTaskID,{sql_order_datasets}"
         # begin transaction
         self.conn.begin()
@@ -1924,7 +1923,7 @@ class TaskComplexModule(BaseModule):
                 f"SELECT COUNT(*) FROM {panda_config.schemaJEDI}.JEDI_Datasets "
                 f"WHERE jediTaskID=:jediTaskID AND type IN ({PROCESS_TYPES_var_str}) AND masterID IS NULL "
                 "AND nFilesToBeUsed>nFilesUsed AND status IN (:dsStatus1,:dsStatus2) "
-                "AND (frozenTime IS NULL OR frozenTime<:dsFrozenLimit) "
+                "AND (lastFrozenTime IS NULL OR lastFrozenTime<:dsFrozenLimit) "
             )
             if excluded_dataset_ids:
                 ex_var_names_str, ex_var_map = get_sql_IN_bind_variables(excluded_dataset_ids, prefix=":exDatasetID")
@@ -4758,8 +4757,8 @@ class TaskComplexModule(BaseModule):
                 "SET status=:newStatus, errorDialog=:errorDialog, modificationtime=CURRENT_DATE, stateChangeTime=CURRENT_DATE "
                 "WHERE jediTaskID=:jediTaskID AND status=:oldStatus "
             )
-            # sql to let all datasets be evaluated again in the job brokerage
-            sqlDF = f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET frozenTime=NULL WHERE jediTaskID=:jediTaskID AND frozenTime IS NOT NULL "
+            # sql to let all datasets be evaluated again in the job brokerage. frozenTime is kept since they are still failing
+            sqlDF = f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets SET lastFrozenTime=NULL WHERE jediTaskID=:jediTaskID AND lastFrozenTime IS NOT NULL "
             # start transaction
             self.conn.begin()
             self.cur.execute(sqlTL + comment, varMap)
@@ -4986,7 +4985,7 @@ class TaskComplexModule(BaseModule):
             # sql to retry/incexecute datasets, letting them be evaluated again in the job brokerage
             sqlRD = (
                 f"UPDATE {panda_config.schemaJEDI}.JEDI_Datasets "
-                "SET status=:status,frozenTime=NULL,"
+                "SET status=:status,frozenTime=NULL,lastFrozenTime=NULL,"
                 "nFilesUsed=(CASE WHEN nFilesUsed-:nDiff-:nRun > 0 THEN nFilesUsed-:nDiff-:nRun ELSE 0 END),"
                 "nFilesFailed=(CASE WHEN nFilesFailed-:nDiff > 0 THEN nFilesFailed-:nDiff ELSE 0 END) "
                 "WHERE jediTaskID=:jediTaskID AND datasetID=:datasetID "
