@@ -23,6 +23,7 @@ from pandaserver.api.v1.common import (
 )
 from pandaserver.asyncprocess.db_read.request_shape import MAX_QUERIES
 from pandaserver.asyncprocess.db_read_handlers import REQUEST_TYPE as DB_READ_REQUEST_TYPE
+from pandaserver.asyncprocess.log_files import is_log_file
 from pandaserver.srvcore import CoreUtils
 from pandaserver.srvcore.CoreUtils import clean_user_id
 from pandaserver.srvcore.panda_request import PandaRequest
@@ -203,7 +204,9 @@ def submit_grep_request(
 
     Args:
         req(PandaRequest): request object
-        log_filename(str): filename (not full path) of the log file under panda_config.logdir. A .gz is refused
+        log_filename(str): filename (not full path) of the log file under panda_config.logdir: a log of the services,
+            panda-*.log, or the standard output or error of their processes, panda_<service>_stdout.log or
+            panda_<service>_stderr.log, or a file rotated from one, e.g. panda-*.log-YYYYMMDD.gz. A .gz is refused
             while the file it is compressed from is still there, as logrotate removes that file only once the .gz
             is complete: the machine's result is then failed with an error_msg ending in "Being compressed", and
             the .gz may be asked about again later, as compressing a large log takes tens of minutes
@@ -291,9 +294,9 @@ def submit_grep_request(
         tmp_logger.warning(msg)
         return generate_response(False, msg)
 
-    # log_filename is expected to be something like "panda-*.log" or "panda-*.log.*.gz"
-    if not (log_filename.startswith("panda-") and (log_filename.endswith(".log") or log_filename.endswith(".gz"))):
-        msg = "invalid log_filename: must start with 'panda-' and end with '.log' or '.gz'"
+    # log_filename is expected to be something like "panda-*.log", "panda_*_stdout.log" or "panda-*.log-YYYYMMDD.gz"
+    if not (is_log_file(log_filename) and (log_filename.endswith(".log") or log_filename.endswith(".gz"))):
+        msg = "invalid log_filename: must start with 'panda-', 'panda_<service>_stdout.log' or 'panda_<service>_stderr.log' and end with '.log' or '.gz'"
         tmp_logger.warning(msg)
         return generate_response(False, msg)
 
@@ -382,9 +385,10 @@ def submit_log_list_request(
     """
     Submit a log list request
 
-    Submit a request to list the log files under panda_config.logdir on the target service or machine: every file whose
-    name starts with "panda-", the rotated ones too, so that a caller can choose the files to grep by their names and
-    times rather than guess how the logs are rotated.
+    Submit a request to list the log files under panda_config.logdir on the target service or machine: every log of the
+    services, whose name starts with "panda-", and the standard output and error of their processes,
+    panda_<service>_stdout.log and panda_<service>_stderr.log, the rotated ones too, so that a caller can choose the
+    files to grep by their names and times rather than guess how the logs are rotated.
 
     The result of each machine in /v1/async_process/get_result is a JSON list of its files, in the order of their
     names, `[{"name": str, "size": int, "mtime": "YYYY-MM-DD HH:MM:SS"}, ...]` with mtime in UTC. It comes back
@@ -402,8 +406,9 @@ def submit_log_list_request(
         machine_name(str): target specific machine hostname; mutually exclusive with service_name
         log_names(list of str): list only these logs and the files rotated from them: a file whose name is one of
             them, or is one of them followed by "-", so that panda-a.log takes in panda-a.log-20261012.gz but not
-            panda-ab.log (1..100 names, each 1..255 characters starting with "panda-" and without "/"). A name with
-            no file is left out of the list. Defaults to every file
+            panda-ab.log (1..100 names, each 1..255 characters starting with "panda-", panda_<service>_stdout.log or
+            panda_<service>_stderr.log, and without "/"). A name with no file is left out of the list. Defaults to
+            every file
 
     Returns:
         dict: The system response `{"success": success, "message": message, "data": data}`.
@@ -425,9 +430,12 @@ def submit_log_list_request(
     # a name is matched against the files of the log directory, so a path would match nothing
     if log_names is not None and not (
         1 <= len(log_names) <= MAX_LOG_NAMES
-        and all(1 <= len(log_name) <= MAX_LOG_NAME_LENGTH and log_name.startswith("panda-") and "/" not in log_name for log_name in log_names)
+        and all(1 <= len(log_name) <= MAX_LOG_NAME_LENGTH and is_log_file(log_name) and "/" not in log_name for log_name in log_names)
     ):
-        msg = f"invalid log_names: must be 1 to {MAX_LOG_NAMES} names of 1 to {MAX_LOG_NAME_LENGTH} characters starting with 'panda-' and without '/'"
+        msg = (
+            f"invalid log_names: must be 1 to {MAX_LOG_NAMES} names of 1 to {MAX_LOG_NAME_LENGTH} characters starting with 'panda-', "
+            "'panda_<service>_stdout.log' or 'panda_<service>_stderr.log', and without '/'"
+        )
         tmp_logger.warning(msg)
         return generate_response(False, msg)
 

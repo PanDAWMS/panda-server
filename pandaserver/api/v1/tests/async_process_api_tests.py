@@ -624,6 +624,23 @@ class TestSubmitGrepRequest(unittest.TestCase):
             self.assertFalse(out["success"], kwargs)
             task_buffer.insert_async_request.assert_not_called()
 
+    def test_std_stream_logs(self) -> None:
+        # the standard output and error of the processes, rotated too, with a time window on a plain file
+        for log_filename in ("panda_daemon_stdout.log", "panda_daemon_stderr.log", "panda_daemon_stdout.log-20261114.gz", "panda_jedi_stdout.log"):
+            out, task_buffer = self._submit(log_filename=log_filename, pattern="killing worker")
+            self.assertTrue(out["success"], out["message"])
+            self.assertEqual(self._parameters(task_buffer)["log_filename"], log_filename)
+        out, task_buffer = self._submit(
+            log_filename="panda_daemon_stdout.log", pattern="killing worker", whole_records=True, since="2026-11-13 15:35:00", until="2026-11-13 15:36:00"
+        )
+        self.assertTrue(out["success"], out["message"])
+        # no other file whose name starts with panda_
+        for log_filename in ("panda_server_access_log-20261114.gz", "panda_server_error_log-20261114.gz", "panda_server_log_rotate.log", "panda_daemon.pid"):
+            out, task_buffer = self._submit(log_filename=log_filename, pattern="ERROR")
+            self.assertFalse(out["success"], log_filename)
+            self.assertTrue(out["message"].startswith("invalid log_filename"), out["message"])
+            task_buffer.insert_async_request.assert_not_called()
+
     def test_refused(self) -> None:
         refused: tuple[dict[str, Any], ...] = (
             {},
@@ -692,6 +709,13 @@ class TestSubmitLogListRequest(unittest.TestCase):
             self.assertFalse(out["success"], kwargs)
             task_buffer.insert_async_request.assert_not_called()
 
+    def test_std_stream_log_names(self) -> None:
+        log_names = ["panda_daemon_stdout.log", "panda_daemon_stderr.log", "panda-JediDBProxy.log"]
+        out, task_buffer = self._submit(service_name="server", log_names=log_names)
+        self.assertTrue(out["success"], out["message"])
+        parameters_json = task_buffer.insert_async_request.call_args[0][2]
+        self.assertEqual(json.loads(parameters_json)["log_names"], log_names)
+
     def test_log_names_refused(self) -> None:
         refused: tuple[list[str], ...] = (
             [],
@@ -700,6 +724,8 @@ class TestSubmitLogListRequest(unittest.TestCase):
             ["JediDBProxy.log"],
             ["panda-a.log", "/var/log/panda/panda-b.log"],
             ["panda-a/b.log"],
+            ["panda_server_access_log"],
+            ["panda_daemon"],
         )
         for log_names in refused:
             out, task_buffer = self._submit(service_name="jedi", log_names=log_names)

@@ -23,6 +23,7 @@ from pandacommon.pandalogger.PandaLogger import PandaLogger
 from pandacommon.pandautils.PandaUtils import naive_utcnow
 
 from pandaserver.asyncprocess import TaskBufferLike, data_carousel_handlers, db_read_handlers
+from pandaserver.asyncprocess.log_files import is_log_file
 from pandaserver.config import daemon_config, panda_config
 from pandaserver.taskbuffer.db_proxy_mods.async_request_module import ANY_MACHINE, SERVICE_SERVER
 
@@ -704,8 +705,8 @@ def _is_named(file_name: str, log_names: set[str]) -> bool:
 def _handle_log_list(row: dict[str, Any], tb: TaskBufferLike, tmp_logger: LogWrapper, result_machine: str) -> None:
     """List the log files under panda_config.logdir as JSON, and store it under result_machine's result row.
 
-    Every regular file whose name starts with "panda-" is listed, as a grep may
-    read no other, with its size and its time of last change in UTC, except a
+    Every regular file of a log a grep may read, as log_files.is_log_file tells,
+    is listed with its size and its time of last change in UTC, except a
     .gz still being compressed.  With log_names, only the files of those logs
     are.  Files are listed in the order of their names until the list no longer
     fits in _MAX_RESULT_BYTES, which sets truncated.
@@ -719,7 +720,7 @@ def _handle_log_list(row: dict[str, Any], tb: TaskBufferLike, tmp_logger: LogWra
             # every file, named or not, as a .gz named alone is compressed from a file not named
             present: set[str] = set()
             for entry in entries:
-                if not entry.name.startswith("panda-") or not entry.is_file():
+                if not is_log_file(entry.name) or not entry.is_file():
                     continue
                 present.add(entry.name)
                 # a file being compressed is listed for its .gz too, which is left out

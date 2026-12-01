@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-from pandaserver.asyncprocess import processor
+from pandaserver.asyncprocess import log_files, processor
 from pandaserver.config import daemon_config, panda_config
 from pandaserver.taskbuffer.db_proxy_mods.async_request_module import (
     SERVICE_JEDI,
@@ -532,6 +532,24 @@ class TestHandleLogList(unittest.TestCase):
         listed = [file["name"] for file in json.loads(self._list({"log_names": ["panda-a.log-20261014.gz"]})["result"])]
         self.assertEqual(listed, ["panda-a.log-20261014.gz"])
 
+    def test_std_stream_logs(self) -> None:
+        # the standard output and error of the processes, rotated or not, and no other file whose name starts with panda_
+        names = (
+            "panda_daemon_stdout.log",
+            "panda_daemon_stdout.log-20261012.gz",
+            "panda_jedi_stderr.log",
+            "panda_server_access_log",
+            "panda_server_access_log-20261012.gz",
+            "panda_server_log_rotate.log",
+            "panda_daemon.pid",
+        )
+        for name in names:
+            open(os.path.join(self.logdir, name), "w").close()
+        listed = [file["name"] for file in json.loads(self._list()["result"])]
+        self.assertEqual(listed, ["panda_daemon_stdout.log", "panda_daemon_stdout.log-20261012.gz", "panda_jedi_stderr.log"])
+        listed = [file["name"] for file in json.loads(self._list({"log_names": ["panda_daemon_stdout.log"]})["result"])]
+        self.assertEqual(listed, ["panda_daemon_stdout.log", "panda_daemon_stdout.log-20261012.gz"])
+
     def test_log_names_cut_short(self) -> None:
         # the list of the logs named is cut as the whole list is
         for i in range(100):
@@ -558,6 +576,33 @@ class TestHandleLogList(unittest.TestCase):
         with mock.patch.object(panda_config, "logdir", os.path.join(self.logdir, "missing")):
             out = self._list()
         self.assertEqual(out["status"], "failed")
+
+
+class TestIsLogFile(unittest.TestCase):
+    def test_is_log_file(self) -> None:
+        for name in (
+            "panda-a.log",
+            "panda-a.log-20261012.gz",
+            "panda_daemon_stdout.log",
+            "panda_daemon_stderr.log",
+            "panda_daemon_stdout.log-20261114.gz",
+            "panda_jedi_stdout.log",
+            "panda_mcp_stderr.log-20261114",
+        ):
+            self.assertTrue(log_files.is_log_file(name), name)
+        for name in (
+            "httpd.log",
+            "panda_server_access_log",
+            "panda_server_access_log-20261114.gz",
+            "panda_server_error_log",
+            "panda_server_log_rotate.log",
+            "panda_daemon.pid",
+            "panda__stdout.log",
+            "panda_daemon_stdout.logs",
+            "panda_daemon_stdout.log\n",
+            "panda_daemon_server_stdout.log",
+        ):
+            self.assertFalse(log_files.is_log_file(name), name)
 
 
 class TestGrepInCycle(unittest.TestCase):
