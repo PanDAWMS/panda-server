@@ -546,8 +546,8 @@ class ContentsFeederThread(WorkerThread):
                                         nFilesPerJobSec = datasetSpec.getNumFilesPerJob()
                                         if nFilesPerJobSec is not None:
                                             nMaxFiles = origNumFiles * nFilesPerJobSec
-                                    # check ratio
-                                    if nMaxFiles is None and origNumFiles is not None:
+                                    # check ratio unless the event ratio is used, since secondary files are then read by the number of events
+                                    if nMaxFiles is None and origNumFiles is not None and datasetSpec.getEventRatio() is None:
                                         nMaxFiles = datasetSpec.getNumMultByRatio(origNumFiles)
                                     # multiplied by the number of jobs per file for event-level splitting
                                     if nMaxFiles is not None:
