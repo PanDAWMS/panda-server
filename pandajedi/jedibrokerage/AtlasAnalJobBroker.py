@@ -1635,7 +1635,10 @@ class AtlasAnalJobBroker(JobBrokerBase):
                         tmpRTqueue += tmpSiteStatMap.get("activated", 0)
                         tmpRTqueue += tmpSiteStatMap.get("starting", 0)
                         if tmpRTqueue > max(20, tmpRTrunning * RT_Cap):
-                            capped_reason = f"nQueue > max(20, nRun*cap) with gshare+resource_type: {tmpRTqueue} > max(20, {tmpRTrunning}*{RT_Cap})"
+                            capped_reason = (
+                                f"nQueue > max(20, nRun*cap) with gshare={taskSpec.gshare} resource_type={taskSpec.resource_type}: "
+                                f"{tmpRTqueue} > max(20, {tmpRTrunning}*{RT_Cap})"
+                            )
                             capped_reasons[tmpSiteName] = capped_reason
                             msg_map[tmpSiteName] = f"  skip site={tmpSiteName} since {capped_reason} criteria=-cap_rt"
                             continue
@@ -2378,7 +2381,7 @@ class AtlasAnalJobBroker(JobBrokerBase):
                 f"""weight={weight:.7f} """
                 f"""gshare={taskSpec.gshare} class={bw_map["class"]} trr={bw_map["trr"]:.3f} """
                 f"""userR={bw_map["user_r"]} userQ={bw_map["user_q_len"]} userQRem={bw_map["rem_q_len"]:.3f} """
-                f"""nRunning={bw_map["nr"]} nDefined={bw_map["nDefined"]} nActivated={bw_map["nActivated"]} """
+                f"""(all resource types in gshare) nRunning={bw_map["nr"]} nDefined={bw_map["nDefined"]} nActivated={bw_map["nActivated"]} """
                 f"""nStarting={bw_map["nStarting"]} nAssigned={bw_map["nAssigned"]} """
                 f"""nFailed={bw_map["nFailed"]} nClosed={bw_map["nClosed"]} nFinished={bw_map["nFinished"]} """
                 f"""dataW={tmpDataWeight} totalInGB={totalSize} localInGB={localSize} nFiles={totalNumFiles} """
