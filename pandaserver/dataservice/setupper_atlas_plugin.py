@@ -795,10 +795,14 @@ class SetupperAtlasPlugin(SetupperPluginBase):
                             elif DataServiceUtils.getDestinationSE(file.destinationDBlockToken) is not None:
                                 # destination is specified
                                 tmp_dst_ddm = DataServiceUtils.getDestinationSE(file.destinationDBlockToken)
-                            else:
+                            elif self.site_mapper.checkSite(file.destinationSE):
                                 tmp_dst_site = self.site_mapper.getSite(file.destinationSE)
                                 _, scope_dst_site_output = select_scope(tmp_dst_site, job.prodSourceLabel, job.job_label)
                                 tmp_dst_ddm = tmp_dst_site.ddm_output[scope_dst_site_output]
+                            else:
+                                # a destination naming no site. As with --destSE above, the name stands
+                                # in for the endpoint, and it matches no source endpoint
+                                tmp_dst_ddm = file.destinationSE
                             # skip registration for _sub when src=dest
                             if (
                                 (
@@ -1998,6 +2002,15 @@ class SetupperAtlasPlugin(SetupperPluginBase):
         for jumbo_job_spec in self.jumbo_jobs:
             # skip failed
             if jumbo_job_spec.jobStatus == "failed":
+                ng_jobs.append(jumbo_job_spec)
+                continue
+            # a queue gone from schedconfig has no endpoint to subscribe the dis dataset to, so
+            # fail the job before the dataset is registered
+            if not self.site_mapper.checkSite(jumbo_job_spec.computingSite):
+                jumbo_job_spec.jobStatus = "failed"
+                jumbo_job_spec.ddmErrorCode = ErrorCode.EC_Setupper
+                jumbo_job_spec.ddmErrorDiag = f"computingSite {jumbo_job_spec.computingSite} is unknown in schedconfig"
+                tmp_logger.error(f"PandaID:{jumbo_job_spec.PandaID} failed : {jumbo_job_spec.ddmErrorDiag}")
                 ng_jobs.append(jumbo_job_spec)
                 continue
             # get datatype

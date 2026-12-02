@@ -68,8 +68,13 @@ class GenJobBroker(JobBrokerBase):
                     return retTmpError
         elif inputChunk.getPreassignedSite() is not None:
             preassigned_site = inputChunk.getPreassignedSite()
-            scanSiteList = [preassigned_site] if preassigned_site is not None else []
-            tmpLog.debug(f"site={inputChunk.getPreassignedSite()} is pre-assigned in masterDS")
+            tmpLog.debug(f"site={preassigned_site} is pre-assigned in masterDS")
+            # the site may have left schedconfig since the master dataset got it
+            if preassigned_site is None or not self.siteMapper.checkSite(preassigned_site):
+                tmpLog.error(f"unknown site={preassigned_site}")
+                taskSpec.setErrDiag(tmpLog.uploadLog(taskSpec.jediTaskID))
+                return retTmpError
+            scanSiteList = [preassigned_site]
         else:
             site_preassigned = False
             scanSiteList = self.siteMapper.getCloud(taskSpec.cloud)["sites"]

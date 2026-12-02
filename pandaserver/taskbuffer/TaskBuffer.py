@@ -436,8 +436,8 @@ class TaskBuffer(_DBProxyAPI):
                         JobUtils.PROD_PS,
                         JobUtils.ANALY_PS,
                     ):
-                        tmpSiteSpec = siteMapper.getSite(job.computingSite)
-                        queue_type = tmpSiteSpec.type
+                        # a NULL or unknown computingSite has no queue type and gets the default below
+                        queue_type = siteMapper.getSite(job.computingSite).type if siteMapper.checkSite(job.computingSite) else None
                         if queue_type == "analysis":
                             job.job_label = JobUtils.ANALY_PS
                         elif queue_type == "production":

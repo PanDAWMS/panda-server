@@ -116,7 +116,10 @@ class Response:
         inLFNset = set()
         if siteMapperCache is not None:
             siteMapper = siteMapperCache.get_object()
-            siteSpec = siteMapper.getSite(job.computingSite)
+            # a queue gone from schedconfig since the job was assigned has no spec; the
+            # endpoints below are then left empty, which getDdmEndpoint already does for None
+            if siteMapper.checkSite(job.computingSite):
+                siteSpec = siteMapper.getSite(job.computingSite)
             # resolve destSE
             try:
                 job.destinationSE = siteMapper.resolveNucleus(job.destinationSE)

@@ -734,7 +734,8 @@ class TaskUtilsModule(BaseModule):
                     # --- core power by host (CPU model) ---
                     benchmarks: list[Any] = []
                     atlas_site = "NO_SITE"  # in case of no match
-                    if site_mapper:
+                    # a queue gone from schedconfig has no panda site to look the benchmarks up with
+                    if site_mapper and site_mapper.checkSite(computingSite):
                         atlas_site = site_mapper.getSite(computingSite).pandasite
                         # provided by WorkerModule, a sibling module of the same DBProxy
                         benchmarks = self.get_cpu_benchmarks_by_host(atlas_site, modificationhost) or []  # type: ignore[attr-defined]
@@ -1065,9 +1066,11 @@ class TaskUtilsModule(BaseModule):
             if tmpExecTime <= datetime.timedelta(minutes=shortExecTime):
                 longestShortExecTime = max(longestShortExecTime, tmpExecTime.total_seconds())
                 if site_mapper and task_spec:
-                    # ignore if the site enforces to use copy-to-scratch
-                    tmpSiteSpec = site_mapper.getSite(siteMap[tmpPandaID])
-                    if not task_spec.useLocalIO() and not CoreUtils.use_direct_io_for_job(task_spec, tmpSiteSpec, None):
+                    # ignore if the site enforces to use copy-to-scratch. A queue gone from schedconfig
+                    # has no spec to read directly with, so its jobs count as copy-to-scratch
+                    tmpSiteName = siteMap[tmpPandaID]
+                    useDirectIO = site_mapper.checkSite(tmpSiteName) and CoreUtils.use_direct_io_for_job(task_spec, site_mapper.getSite(tmpSiteName), None)
+                    if not task_spec.useLocalIO() and not useDirectIO:
                         n_short_jobs_with_copy_to_scratch += 1
                 n_all_short_jobs += 1
             total_jobs_including_short_jobs += 1

@@ -77,6 +77,13 @@ class AdderSimplePlugin(AdderPluginBase):
                 file_map[file_spec.destinationDBlock].append(file_attrs)
             # register files
             if file_map:
+                # a queue gone from schedconfig has no endpoint to register the files at
+                if not self.siteMapper.checkSite(self.job.computingSite):
+                    self.job.ddmErrorCode = ErrorCode.EC_Adder
+                    self.job.ddmErrorDiag = f"computingSite {self.job.computingSite} is unknown in schedconfig"
+                    self.logger.error(f"{self.job.ddmErrorDiag}")
+                    self.result.set_fatal()
+                    return
                 destination_rse = self.siteMapper.getSite(self.job.computingSite).ddm_output["default"]
                 destination_id_map = {destination_rse: file_map}
                 max_attempt = 3
