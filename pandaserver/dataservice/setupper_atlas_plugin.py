@@ -264,6 +264,8 @@ class SetupperAtlasPlugin(SetupperPluginBase):
             # the SiteSpec chosen for the current bunch, and None while there is no site to
             # choose one from
             chosen_panda_queue: Any = None
+            # why the current bunch has no site, for the jobs failed for it
+            no_site_diag = ""
             prod_dblock = None
             computing_site = None
             dispatch_dblock = None
@@ -287,8 +289,6 @@ class SetupperAtlasPlugin(SetupperPluginBase):
                 # whether the site was picked for the job before it got here. Bunches are cut when
                 # this changes, which is what comparing the old special-brokerage site lists did
                 has_preset_site = bool(job and job.computingSite != "NULL" and job.prodSourceLabel in ("test", "managed"))
-
-                overwrite_site = False
 
                 # check JEDI
                 is_jedi = False
@@ -343,24 +343,16 @@ class SetupperAtlasPlugin(SetupperPluginBase):
                         dispatch_dblock = f"panda.{job.taskID}.{time.strftime('%m.%d')}.{tmp_data_type}.{transfer_type}.{str(uuid.uuid4())}_dis{job.PandaID}"
                         tmp_logger.debug(f"New dispatchDBlock: {dispatch_dblock}")
                     prod_dblock = job.prodDBlock
-                    # already define computingSite
-                    if job.computingSite != "NULL":
-                        # instantiate KnownSite
-                        chosen_panda_queue = self.site_mapper.getSite(job.computingSite)
-
-                        # if site doesn't exist, use the default site
-                        if job.homepackage.startswith("AnalysisTransforms"):
-                            if chosen_panda_queue.sitename == panda_config.def_sitename:
-                                chosen_panda_queue = self.site_mapper.getSite(panda_config.def_queue)
-                                overwrite_site = True
+                    # nothing picks a site here any more, so a job without one, or with a queue
+                    # that has left schedconfig since, leaves the bunch with none to run on
+                    if job.computingSite == "NULL":
+                        chosen_panda_queue = None
+                        no_site_diag = "no computing site was set and none could be chosen for the job"
+                    elif not self.site_mapper.checkSite(job.computingSite):
+                        chosen_panda_queue = None
+                        no_site_diag = f"computingSite {job.computingSite} is unknown in schedconfig"
                     else:
-                        # default for Analysis jobs
-                        if job.homepackage.startswith("AnalysisTransforms"):
-                            chosen_panda_queue = self.site_mapper.getSite(panda_config.def_queue)
-                            overwrite_site = True
-                        else:
-                            # nothing picks a site here any more, so the bunch has none to run on
-                            chosen_panda_queue = None
+                        chosen_panda_queue = self.site_mapper.getSite(job.computingSite)
                 # increment the job counter
                 n_jobs_in_bunch += 1
                 # reserve computingSite and cloud
@@ -378,7 +370,7 @@ class SetupperAtlasPlugin(SetupperPluginBase):
                 if chosen_panda_queue is None:
                     job.jobStatus = "failed"
                     job.ddmErrorCode = ErrorCode.EC_Setupper
-                    job.ddmErrorDiag = "no computing site was set and none could be chosen for the job"
+                    job.ddmErrorDiag = no_site_diag
                     tmp_logger.error(f"PandaID:{job.PandaID} failed : {job.ddmErrorDiag}")
                     continue
 
@@ -398,11 +390,6 @@ class SetupperAtlasPlugin(SetupperPluginBase):
                         if DataServiceUtils.checkJobDestinationSE(job):
                             dest_se = DataServiceUtils.checkJobDestinationSE(job)
                         job.destinationSE = dest_se
-
-                if overwrite_site:
-                    # overwrite SE for analysis jobs which set non-existing sites
-                    dest_se = job.computingSite
-                    job.destinationSE = dest_se
 
                 # set dispatchDBlock and destinationSE
                 first = True
