@@ -21,6 +21,7 @@ from pandaserver.srvcore.exceptions import (
     DatasetLocationError,
     FileRegistrationError,
     SubscriptionRegistrationError,
+    UnknownSiteError,
 )
 from pandaserver.srvcore.MailUtils import MailUtils
 from pandaserver.taskbuffer import EventServiceUtils, JobUtils
@@ -69,6 +70,14 @@ class AdderAtlasPlugin(AdderPluginBase):
             # check if the job goes to merging
             if self.job.produceUnMerge():
                 self.go_to_merging = True
+            # protection against disappearance of src from schedconfig
+            if not self.siteMapper.checkSite(self.job.computingSite):
+                self.job.ddmErrorCode = ErrorCode.EC_Adder
+                self.job.ddmErrorDiag = f"computingSite {self.job.computingSite} is unknown in schedconfig"
+                self.logger.error(f"{self.job.ddmErrorDiag}")
+                # set fatal error code and return
+                self.result.set_fatal()
+                return
             # check if the job should go to transferring
             src_site_spec = self.siteMapper.getSite(self.job.computingSite)
             _, scope_src_site_spec_output = select_scope(src_site_spec, self.job.prodSourceLabel, self.job.job_label)
@@ -80,9 +89,15 @@ class AdderAtlasPlugin(AdderPluginBase):
                 # DQ2 ID was set by using --destSE for analysis job to transfer output
                 tmp_dst_ddm = self.job.destinationSE
             else:
-                dst_site_spec = self.siteMapper.getSite(self.job.destinationSE)
-                _, scope_dst_site_spec_output = select_scope(dst_site_spec, self.job.prodSourceLabel, self.job.job_label)
-                tmp_dst_ddm = dst_site_spec.ddm_output[scope_dst_site_spec_output]
+                if self.siteMapper.checkSite(self.job.destinationSE):
+                    dst_site_spec = self.siteMapper.getSite(self.job.destinationSE)
+                    _, scope_dst_site_spec_output = select_scope(dst_site_spec, self.job.prodSourceLabel, self.job.job_label)
+                    tmp_dst_ddm = dst_site_spec.ddm_output[scope_dst_site_spec_output]
+                else:
+                    # NULL, None and local name no site, and any other name is fatal right below.
+                    # As with --destSE above, the name stands in for the endpoint and matches no
+                    # source endpoint
+                    tmp_dst_ddm = self.job.destinationSE
                 # protection against disappearance of dest from schedconfig
                 if self.job.destinationSE not in ["NULL", None] and not self.siteMapper.checkSite(self.job.destinationSE) and self.job.destinationSE != "local":
                     self.job.ddmErrorCode = ErrorCode.EC_Adder
@@ -91,15 +106,6 @@ class AdderAtlasPlugin(AdderPluginBase):
                     # set fatal error code and return
                     self.result.set_fatal()
                     return
-
-            # protection against disappearance of src from schedconfig
-            if not self.siteMapper.checkSite(self.job.computingSite):
-                self.job.ddmErrorCode = ErrorCode.EC_Adder
-                self.job.ddmErrorDiag = f"computingSite {self.job.computingSite} is unknown in schedconfig"
-                self.logger.error(f"{self.job.ddmErrorDiag}")
-                # set fatal error code and return
-                self.result.set_fatal()
-                return
             # check if the job has something to transfer
             self.logger.debug(f"alt stage-out:{str(self.job.altStgOutFileList())}")
             something_to_transfer = False
@@ -286,9 +292,16 @@ class AdderAtlasPlugin(AdderPluginBase):
             if file.type == "log":
                 log_files.append(file.lfn)
 
-            # prepare the site spec and scope for the destinationSE site
-            destination_se_site_spec = self.siteMapper.getSite(file.destinationSE)
-            _, scope_dst_se_site_spec_output = select_scope(destination_se_site_spec, self.job.prodSourceLabel, self.job.job_label)
+            # the default endpoint and the space token map of the destinationSE site. A --destSE
+            # RSE, NULL or local names no site, so it has no endpoint and no tokens
+            dst_se_ddm_output: str | None = None
+            dst_se_setokens_output: dict[str, str] = {}
+            if self.siteMapper.checkSite(file.destinationSE):
+                destination_se_site_spec = self.siteMapper.getSite(file.destinationSE)
+                _, scope_dst_se_site_spec_output = select_scope(destination_se_site_spec, self.job.prodSourceLabel, self.job.job_label)
+                # read here for every file, so a scope the site lacks is no endpoint rather than a KeyError
+                dst_se_ddm_output = destination_se_site_spec.ddm_output.get(scope_dst_se_site_spec_output)
+                dst_se_setokens_output = destination_se_site_spec.setokens_output.get(scope_dst_se_site_spec_output, {})
 
             # added to map
             sub_to_ds_map[file.destinationDBlock] = ds_id_to_ds_map.get(file.datasetID, file.dataset)
@@ -388,21 +401,19 @@ class AdderAtlasPlugin(AdderPluginBase):
                     if file_destination_dispatch_block not in dataset_destination_map:
                         if file.lfn in self.job.altStgOutFileList():
                             # alternative stage-out
+                            if not DataServiceUtils.getDestinationSE(file.destinationDBlockToken) and not self.siteMapper.checkSite(file.destinationSE):
+                                raise UnknownSiteError(f"destinationSE {file.destinationSE} of {file.lfn} is unknown in schedconfig")
                             tmp_dest_list = (
                                 [DataServiceUtils.getDestinationSE(file.destinationDBlockToken)]
                                 if DataServiceUtils.getDestinationSE(file.destinationDBlockToken)
-                                else [
-                                    destination_se_site_spec.setokens_output[scope_dst_se_site_spec_output].get(
-                                        file.destinationDBlockToken, destination_se_site_spec.ddm_output[scope_dst_se_site_spec_output]
-                                    )
-                                ]
+                                else [dst_se_setokens_output.get(file.destinationDBlockToken, dst_se_ddm_output)]
                             )
                         elif file.destinationDBlockToken in ["", None, "NULL"]:
                             # use default endpoint
                             tmp_dest_list = [src_site_spec.ddm_output[scope_src_site_spec_output]]
                         elif (
                             DataServiceUtils.getDestinationSE(file.destinationDBlockToken)
-                            and src_site_spec.ddm_output[scope_src_site_spec_output] == destination_se_site_spec.ddm_output[scope_dst_se_site_spec_output]
+                            and src_site_spec.ddm_output[scope_src_site_spec_output] == dst_se_ddm_output
                         ):
                             tmp_dest_list = [DataServiceUtils.getDestinationSE(file.destinationDBlockToken)]
                             # RSE is specified
@@ -511,14 +522,12 @@ class AdderAtlasPlugin(AdderPluginBase):
                                     if DataServiceUtils.getDestinationSE(file.destinationDBlockToken):
                                         tmp_dst_ddm = DataServiceUtils.getDestinationSE(file.destinationDBlockToken)
                                     else:
-                                        tmp_dst_ddm = destination_se_site_spec.ddm_output[scope_dst_se_site_spec_output]
+                                        tmp_dst_ddm = dst_se_ddm_output
                                 if tmp_dst_ddm is None:
-                                    # no default write endpoint for that scope. The block
-                                    # below would otherwise send None to Rucio as a
+                                    # no default write endpoint for that scope, or no site at all. The
+                                    # block below would otherwise send None to Rucio as a
                                     # destination, so report it as the fatal it is
-                                    raise SubscriptionRegistrationError(
-                                        f"{destination_se_site_spec.sitename} has no output endpoint in scope {scope_dst_se_site_spec_output}"
-                                    )
+                                    raise SubscriptionRegistrationError(f"destinationSE {file.destinationSE} of {file.lfn} has no output endpoint")
                                 # if src != dest or multi-token
                                 if (tmp_src_ddm != tmp_dst_ddm) or (tmp_src_ddm == tmp_dst_ddm and file.destinationDBlockToken.count(",") != 0):
                                     opt_sub = {
@@ -563,8 +572,8 @@ class AdderAtlasPlugin(AdderPluginBase):
                                             # loop over all tokens
                                             for idx_token, tmp_dst_token in enumerate(tmp_dst_tokens):
                                                 ddm_id = tmp_dst_ddm
-                                                if tmp_dst_token in destination_se_site_spec.setokens_output[scope_dst_se_site_spec_output]:
-                                                    ddm_id = destination_se_site_spec.setokens_output[scope_dst_se_site_spec_output][tmp_dst_token]
+                                                if tmp_dst_token in dst_se_setokens_output:
+                                                    ddm_id = dst_se_setokens_output[tmp_dst_token]
                                                 # keep the first destination for multi-hop
                                                 if idx_token == 0:
                                                     first_destination_ddm = ddm_id

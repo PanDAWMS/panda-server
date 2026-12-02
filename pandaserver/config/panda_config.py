@@ -59,12 +59,6 @@ dbhost: str
 dbname: str
 dbpasswd: str
 dbuser: str
-def_ddm: str
-def_nickname: str
-def_queue: str
-def_sitename: str
-def_status: str
-def_type: str
 emailLogin: str
 emailPass: str
 emailSMTPsrv: str
@@ -215,19 +209,6 @@ if "schemaGRISLI" not in tmpSelf.__dict__:
 if "schemaEI" not in tmpSelf.__dict__:
     tmpSelf.__dict__["schemaEI"] = "ATLAS_EVENTINDEX"
 
-# default site
-if "def_sitename" not in tmpSelf.__dict__:
-    tmpSelf.__dict__["def_sitename"] = "BNL_ATLAS_1"
-if "def_queue" not in tmpSelf.__dict__:
-    tmpSelf.__dict__["def_queue"] = "ANALY_BNL_ATLAS_1"
-if "def_nickname" not in tmpSelf.__dict__:
-    tmpSelf.__dict__["def_nickname"] = "BNL_ATLAS_1-condor"
-if "def_ddm" not in tmpSelf.__dict__:
-    tmpSelf.__dict__["def_ddm"] = "PANDA_UNDEFINED2"
-if "def_type" not in tmpSelf.__dict__:
-    tmpSelf.__dict__["def_type"] = "production"
-if "def_status" not in tmpSelf.__dict__:
-    tmpSelf.__dict__["def_status"] = "online"
 if "token_authType" not in tmpSelf.__dict__:
     tmpSelf.__dict__["token_authType"] = "oidc"
 if "auth_config" not in tmpSelf.__dict__:

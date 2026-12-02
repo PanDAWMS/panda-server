@@ -110,9 +110,8 @@ class SiteSpec(object):
     maxtime: int | None
     status: str | None
     # free space in the SE, in GB. Declared here and listed in _attributes above because
-    # getSiteInfo() was the only thing installing it: a SiteSpec built any other way -- the
-    # DEFAULT_SITE that SiteMapper.getSite() returns for an unknown site, among others --
-    # had no such attribute at all, and GenJobBroker reads it on whatever getSite() returns.
+    # getSiteInfo() was the only thing installing it: a SiteSpec built any other way had no
+    # such attribute at all, and GenJobBroker reads it on whatever getSite() returns.
     space: int | None
     # scope -> {space token -> endpoint name}
     setokens_input: dict[str, dict[str, str]]

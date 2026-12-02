@@ -205,17 +205,26 @@ class AtlasProdJobBroker(JobBrokerBase):
         sitePreAssigned = False
         siteListPreAssigned = False
         if siteListForTB is not None:
-            scanSiteList = siteListForTB
+            # the task broker reads another site mapper, which can be refreshed apart from this
+            # one, so a site it passes can be unknown here
+            scanSiteList = [tmpSiteName for tmpSiteName in siteListForTB if self.siteMapper.checkSite(tmpSiteName)]
 
         elif taskSpec.site not in ["", None] and inputChunk.getPreassignedSite() is None:
             # convert to pseudo queues if needed
             scanSiteList = []
             for tmpSiteName in taskSpec.site.split(","):
+                if not self.siteMapper.checkSite(tmpSiteName):
+                    tmpLog.info(f"site={tmpSiteName} is unknown and ignored")
+                    continue
                 tmpSiteSpec = self.siteMapper.getSite(tmpSiteName)
-                if tmpSiteSpec is None or not tmpSiteSpec.is_unified:
+                if not tmpSiteSpec.is_unified:
                     scanSiteList.append(tmpSiteName)
                 else:
                     scanSiteList += self.get_pseudo_sites([tmpSiteName], self.siteMapper.getCloud(cloudName)["sites"])
+            if not scanSiteList:
+                tmpLog.error(f"unknown site={taskSpec.site}")
+                taskSpec.setErrDiag(tmpLog.uploadLog(taskSpec.jediTaskID))
+                return retTmpError
             for tmpSiteName in scanSiteList:
                 tmpLog.info(f"site={tmpSiteName} is pre-assigned criteria=+preassign")
             if len(scanSiteList) > 1:
@@ -245,7 +254,8 @@ class AtlasProdJobBroker(JobBrokerBase):
                 # a merge chunk carries its site on the master dataset, so this is set here
                 preassigned_site = inputChunk.getPreassignedSite()
                 scanSiteList = DataServiceUtils.getSitesShareDDM(self.siteMapper, preassigned_site or "", JobUtils.PROD_PS, JobUtils.PROD_PS)
-                if preassigned_site is not None:
+                # the original site may have left schedconfig since the chunk was made
+                if preassigned_site is not None and self.siteMapper.checkSite(preassigned_site):
                     scanSiteList.append(preassigned_site)
                 # also the skip reason built for each site further down
                 tmp_msg: str | None = (

@@ -33,3 +33,8 @@ class DBReadDeadlineError(Exception):
 # raised when the claims about the user of an access token cannot be got from the userinfo endpoint of the IdP
 class UserInfoError(Exception):
     pass
+
+
+# raised by SiteMapper.getSite for a name that is not a queue in schedconfig
+class UnknownSiteError(Exception):
+    pass

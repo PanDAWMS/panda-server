@@ -667,7 +667,8 @@ def main(argv: Sequence[str] = (), tbuf: "TaskBuffer | None" = None, **kwargs: A
             last_start = resSS[0][0]
         else:
             last_start = None
-        site_status = siteMapper.getSite(tmpSite).status
+        # a queue gone from schedconfig has no status, so only its last start counts
+        site_status = siteMapper.getSite(tmpSite).status if siteMapper.checkSite(tmpSite) else None
         if stSS is True and ((last_start is not None and last_start < timeLimitSite) or site_status in ["offline", "test"]):
             # get jobs
             var_map = {

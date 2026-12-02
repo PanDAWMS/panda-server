@@ -5,8 +5,8 @@ from typing import TYPE_CHECKING, Any
 
 from pandacommon.pandalogger.PandaLogger import PandaLogger
 
-from pandaserver.config import panda_config
 from pandaserver.dataservice.DataServiceUtils import select_scope
+from pandaserver.srvcore.exceptions import UnknownSiteError
 from pandaserver.taskbuffer.DdmSpec import DOWNTIME_STATUSES
 from pandaserver.taskbuffer.NucleusSpec import NucleusSpec
 from pandaserver.taskbuffer.ResourceSpec import ResourceSpec
@@ -19,18 +19,6 @@ if TYPE_CHECKING:
     from pandaserver.taskbuffer.TaskBuffer import TaskBuffer
 
 _logger = PandaLogger().getLogger("SiteMapper")
-
-DEFAULT_SITE = SiteSpec()
-DEFAULT_SITE.sitename = panda_config.def_sitename
-DEFAULT_SITE.nickname = panda_config.def_nickname
-DEFAULT_SITE.ddm_input = {"default": panda_config.def_ddm}
-DEFAULT_SITE.ddm_output = {"default": panda_config.def_ddm}
-DEFAULT_SITE.type = panda_config.def_type
-DEFAULT_SITE.status = panda_config.def_status
-DEFAULT_SITE.setokens_input = {}
-DEFAULT_SITE.setokens_output = {}
-DEFAULT_SITE.ddm_endpoints_input = {}
-DEFAULT_SITE.ddm_endpoints_output = {}
 
 # constants
 WORLD_CLOUD = "WORLD"
@@ -280,16 +268,13 @@ class SiteMapper:
 
         return site_name
 
-    # accessor for site
+    # accessor for site. A name that is not a queue in schedconfig raises UnknownSiteError, so
+    # a caller that can get one, e.g. from a job or a task, asks checkSite first
     def getSite(self, site_name: str) -> SiteSpec:
-        site_name = self.clean_site_name(site_name)
-
-        # Return the site spec if it exists
-        if site_name in self.siteSpecList:
-            return self.siteSpecList[site_name]
-
-        # return default site
-        return DEFAULT_SITE
+        clean_name = self.clean_site_name(site_name)
+        if clean_name in self.siteSpecList:
+            return self.siteSpecList[clean_name]
+        raise UnknownSiteError(f"site {site_name} is unknown in schedconfig")
 
     # check if site exists
     def checkSite(self, site_name: str) -> bool:

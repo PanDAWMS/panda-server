@@ -1556,7 +1556,8 @@ class AtlasAnalJobBroker(JobBrokerBase):
                 tmpLog.error("failed to get sites which already used by task")
                 retVal = retTmpError
                 continue
-            sitesUsedByTask = self.get_unified_sites(sitesUsedByTask)
+            # the output and log datasets can name no site, or one gone from schedconfig
+            sitesUsedByTask = self.get_unified_sites([tmpSiteName for tmpSiteName in sitesUsedByTask if self.siteMapper.checkSite(tmpSiteName)])
             ######################################
             # calculate weight
             tmpSt, jobStatPrioMap = self.taskBufferIF.getJobStatisticsByGlobalShare(taskSpec.vo)

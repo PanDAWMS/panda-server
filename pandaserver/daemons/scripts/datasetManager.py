@@ -830,6 +830,10 @@ def main(tbuf: "TaskBuffer | None" = None, **kwargs: Any) -> None:
                 for tmpJob in jobs:
                     if tmpJob is None or tmpJob.jobStatus == "unknown":
                         continue
+                    # a queue gone from schedconfig has no endpoints to find the inputs at
+                    if not siteMapper.checkSite(tmpJob.computingSite):
+                        _logger.debug(f"{tmpJob.PandaID} skip since computingSite={tmpJob.computingSite} is unknown")
+                        continue
                     # get LFN list
                     lfns = []
                     scopes = []
@@ -933,6 +937,10 @@ def main(tbuf: "TaskBuffer | None" = None, **kwargs: Any) -> None:
                 replicaMap = dict()
                 for tmpJob in jobs:
                     if tmpJob is None or tmpJob.jobStatus == "unknown":
+                        continue
+                    # a queue gone from schedconfig has no endpoints to find the inputs at
+                    if not siteMapper.checkSite(tmpJob.computingSite):
+                        _logger.debug(f"{tmpJob.PandaID} skip since computingSite={tmpJob.computingSite} is unknown")
                         continue
                     # check if locally available
                     siteSpec = siteMapper.getSite(tmpJob.computingSite)

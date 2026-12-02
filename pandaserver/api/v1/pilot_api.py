@@ -217,8 +217,15 @@ def acquire_jobs(
     t_start = time.time()
 
     global_site_mapper_cache.update()
-    is_grandly_unified = global_site_mapper_cache.cachedObj.getSite(site_name).is_grandly_unified()
-    in_test_status = global_site_mapper_cache.cachedObj.getSite(site_name).status == "test"
+    site_mapper = global_site_mapper_cache.cachedObj
+    # a queue the site mapper does not know, e.g. a production one without a cloud, is
+    # neither grandly unified nor in test
+    is_grandly_unified = False
+    in_test_status = False
+    if site_mapper.checkSite(site_name):
+        site_spec = site_mapper.getSite(site_name)
+        is_grandly_unified = site_spec.is_grandly_unified()
+        in_test_status = site_spec.status == "test"
 
     # change label
     if in_test_status and prod_source_label in ["user", "managed", "unified"]:
