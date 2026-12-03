@@ -1616,7 +1616,7 @@ class AtlasAnalJobBroker(JobBrokerBase):
                     continue
             ######################################
             # cap with resource type
-            if not sitePreAssigned:
+            if not sitePreAssigned and not inputChunk.isMerging:
                 # count jobs per resource type
                 tmpRet, tmpStatMap = self.taskBufferIF.getJobStatisticsByResourceTypeSite(workQueue)
                 newScanSiteList = []
