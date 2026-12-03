@@ -1787,7 +1787,8 @@ class AtlasAnalJobBroker(JobBrokerBase):
                     else:
                         nQ_pq_user = user_jobs_stats_map["nQueue"]
                         nR_pq_user = user_jobs_stats_map["nRunning"]
-                        nUsers_pq = len(jobsStatsPerUser[tmpSiteName][taskSpec.gshare])
+                        # not counting _total
+                        nUsers_pq = len([u for u in jobsStatsPerUser[tmpSiteName][taskSpec.gshare] if u != "_total"])
                         try:
                             nR_pq = jobsStatsPerUser[tmpSiteName][taskSpec.gshare]["_total"]["nRunning"]
                         except KeyError:
@@ -2158,7 +2159,8 @@ class AtlasAnalJobBroker(JobBrokerBase):
                         nQ_pq_user = user_jobs_stats_map["nQueue"]
                         nR_pq_user = user_jobs_stats_map["nRunning"]
                     try:
-                        nUsers_pq = len(jobsStatsPerUser[site][taskSpec.gshare])
+                        # not counting _total
+                        nUsers_pq = len([u for u in jobsStatsPerUser[site][taskSpec.gshare] if u != "_total"])
                     except KeyError:
                         nUsers_pq = 1
                     try:
