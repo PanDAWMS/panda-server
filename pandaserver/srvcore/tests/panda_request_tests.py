@@ -170,6 +170,74 @@ class TestDecodeToken(_DecodeTestCase):
         self.assertEqual(decoder.userinfo_calls, 0)
 
 
+class TestMakeWorkingGroupFqans(unittest.TestCase):
+    def test_production_of_working_groups(self) -> None:
+        groups = ["/atlas", "/atlas/phys-hdbs/production", "atlas/perf-muons/production", "/atlas/phys-hdbs/production"]
+        self.assertEqual(panda_request.make_working_group_fqans("atlas", groups), ["/atlas/phys-hdbs/Role=production", "/atlas/perf-muons/Role=production"])
+
+    def test_others_are_left_out(self) -> None:
+        groups = [
+            # the production role of the VO, and usatlas which stands for it
+            "/atlas/production",
+            "/atlas/usatlas/production",
+            # membership without a role, a role other than production, deeper groups and another VO
+            "/atlas/phys-hdbs",
+            "/atlas/phys-hdbs/pilot",
+            "/atlas/phys-hdbs/sub/production",
+            "/cms/phys-hdbs/production",
+        ]
+        self.assertEqual(panda_request.make_working_group_fqans("atlas", groups), [])
+
+    def test_groups_not_a_list(self) -> None:
+        self.assertEqual(panda_request.make_working_group_fqans("atlas", None), [])
+        self.assertEqual(panda_request.make_working_group_fqans("atlas", "/atlas/phys-hdbs/production"), [])
+
+
+class TestWorkingGroupFqansOfToken(_DecodeTestCase):
+    @staticmethod
+    def _fqans(decision: dict[str, Any]) -> list[str]:
+        # what get_fqan reads from the request
+        return [value.split()[-1] for key, value in decision["subprocess_env"].items() if key.startswith("GRST_CRED_") and value.startswith("VOMS")]
+
+    def test_production_of_working_groups(self) -> None:
+        groups = ["/atlas", "/atlas/phys-hdbs/production", "/atlas/perf-muons/production"]
+        self._use_decoder(_FakeDecoder(dict(ID_TOKEN_CLAIMS, groups=groups)))
+        decision = self._decode()
+        self.assertTrue(decision["authenticated"], decision["message"])
+        self.assertEqual(self._fqans(decision), ["/atlas/phys-hdbs/Role=production", "/atlas/perf-muons/Role=production"])
+
+    def test_vo_production_only_with_the_role_asked(self) -> None:
+        groups = ["/atlas", "/atlas/production", "/atlas/usatlas/production", "/atlas/phys-hdbs/production"]
+        self._use_decoder(_FakeDecoder(dict(ID_TOKEN_CLAIMS, groups=groups)))
+        decision = self._decode()
+        self.assertTrue(decision["authenticated"], decision["message"])
+        self.assertEqual(self._fqans(decision), ["/atlas/phys-hdbs/Role=production"])
+        decision = self._decode({"HTTP_ORIGIN": "atlas:production"})
+        self.assertTrue(decision["authenticated"], decision["message"])
+        self.assertEqual(self._fqans(decision), ["/atlas/Role=production", "/atlas/phys-hdbs/Role=production"])
+
+    def test_wlcg_profile(self) -> None:
+        claims = {key: value for key, value in ID_TOKEN_CLAIMS.items() if key != "groups"}
+        claims["wlcg.groups"] = ["/atlas", "/atlas/phys-hdbs/production"]
+        self._use_decoder(_FakeDecoder(claims))
+        with mock.patch.object(panda_config, "auth_vo_dict", {"atlas": {"jwt_profile": "wlcg"}}):
+            decision = self._decode()
+        self.assertTrue(decision["authenticated"], decision["message"])
+        self.assertEqual(self._fqans(decision), ["/atlas/phys-hdbs/Role=production"])
+
+    def test_x509_keeps_its_fqans(self) -> None:
+        self._use_decoder(_FakeDecoder(dict(ID_TOKEN_CLAIMS, groups=["/atlas", "/atlas/phys-hdbs/production"])))
+        decision = self._decode({"HTTP_ORIGIN": "atlas", "SSL_CLIENT_S_DN": "/DC=org/CN=Some User", "GRST_CRED_1": "VOMS 0 0 /atlas/Role=NULL"})
+        self.assertTrue(decision["authenticated"], decision["message"])
+        self.assertEqual(self._fqans(decision), ["/atlas/Role=NULL"])
+
+    def test_non_member_gets_none(self) -> None:
+        self._use_decoder(_FakeDecoder(dict(ID_TOKEN_CLAIMS, groups=["other", "/atlas/phys-hdbs/production"])))
+        decision = self._decode()
+        self.assertFalse(decision["authenticated"])
+        self.assertEqual(self._fqans(decision), [])
+
+
 class TestPandaRequestDecisionCache(_DecodeTestCase):
     def setUp(self) -> None:
         super().setUp()

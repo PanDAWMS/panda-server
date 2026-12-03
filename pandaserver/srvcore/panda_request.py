@@ -12,6 +12,7 @@ else:
     userinfo_cache = UserInfoCache(panda_config.userinfo_cache_dir)
 
 import datetime
+import re
 import traceback
 from collections.abc import Mapping
 from typing import Any
@@ -56,6 +57,33 @@ def needs_userinfo(token: Mapping[str, Any]) -> bool:
     return token.get("sub") != token.get("extracted_client_id")
 
 
+def make_working_group_fqans(vo: str, groups: Any) -> list[str]:
+    """
+    Make the FQANs of the production roles of working groups from the groups claim of a token, in
+    the form x509 proxies give them, so that they are read the same way. E.g. the group
+    /atlas/phys-hdbs/production makes /atlas/phys-hdbs/Role=production. The production role of the
+    VO itself, /atlas/production, is given only by the role the request asks for, and usatlas is
+    left out since its production role is taken as that of the VO
+
+    :param vo: VO of the token
+    :param groups: the groups claim, a list of group names with or without the leading slash
+
+    :return: FQANs of the production roles of working groups, in the order of the groups claim
+    """
+    fqans: list[str] = []
+    if not isinstance(groups, list):
+        return fqans
+    pattern = re.compile(rf"^/?{re.escape(vo)}/([^/]+)/production$")
+    for group in groups:
+        match = pattern.search(str(group))
+        if match is None or match.group(1) == "usatlas":
+            continue
+        fqan = f"/{vo}/{match.group(1)}/Role=production"
+        if fqan not in fqans:
+            fqans.append(fqan)
+    return fqans
+
+
 def resolve_userinfo(serialized_token: str, token: Mapping[str, Any], tmp_log: Any) -> dict[str, Any]:
     """
     Get the userinfo of the user of an access token, from the cache while it is fresh, otherwise
@@ -95,6 +123,8 @@ def decode_token(serialized_token: str, env: dict[str, Any], tmp_log: Any) -> di
     token: Any
     # claims about the user of an access token without name, from the userinfo endpoint
     userinfo: dict[str, Any] | None = None
+    # FQANs of the production roles of working groups in the groups claim
+    working_group_fqans: list[str] = []
     try:
         vo = None
         role = None
@@ -193,6 +223,8 @@ def decode_token(serialized_token: str, env: dict[str, Any], tmp_log: Any) -> di
                             break
                     if not authenticated:
                         message_str = f"Not a member of the {vo} group"
+                if authenticated:
+                    working_group_fqans = make_working_group_fqans(vo, token.get(groups_claim_name))
             # the user of an access token without name. Groups and roles above stay those of the
             # token. Not needed when the DN comes from x509
             if authenticated and "SSL_CLIENT_S_DN" not in env and needs_userinfo(token):
@@ -233,6 +265,9 @@ def decode_token(serialized_token: str, env: dict[str, Any], tmp_log: Any) -> di
                         i += 1
                 if role:
                     subprocess_env[f"GRST_CRED_AUTH_TOKEN_{i}"] = f"VOMS /{vo}/Role={role}"
+                    i += 1
+                for fqan in working_group_fqans:
+                    subprocess_env[f"GRST_CRED_AUTH_TOKEN_{i}"] = f"VOMS {fqan}"
                     i += 1
             else:
                 # protection against cached decisions that miss x509-related variables due to token+x509 access

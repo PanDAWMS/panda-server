@@ -675,17 +675,16 @@ class JobStandaloneModule(BaseModule):
                     wGroup = wGroup.lower()
                 except Exception:
                     pass
-                # not owner
+                # not owner. The owner of a job may set it whatever working group the production role is of
                 notOwner = False
-                if not prodManager:
+                if not prodManager and prodUserName != compactDN:
                     if workingGroup is not None:
                         if workingGroup.lower() != wGroup:
-                            retStr = f"Permission denied. Not the production manager for workingGroup={wGroup}"
+                            retStr = f"Permission denied. Not the owner or production manager for workingGroup={wGroup}"
                             notOwner = True
                     else:
-                        if prodUserName != compactDN:
-                            retStr = "Permission denied. Not the owner or production manager"
-                            notOwner = True
+                        retStr = "Permission denied. Not the owner or production manager"
+                        notOwner = True
                     if notOwner:
                         # commit
                         if not self._commit():

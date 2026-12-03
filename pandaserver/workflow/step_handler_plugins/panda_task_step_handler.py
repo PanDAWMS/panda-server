@@ -5,7 +5,11 @@ from typing import Any
 from pandacommon.pandalogger.LogWrapper import LogWrapper
 from pandacommon.pandalogger.PandaLogger import PandaLogger
 
-from pandaserver.srvcore.CoreUtils import clean_user_id
+from pandaserver.srvcore.CoreUtils import (
+    clean_user_id,
+    get_production_working_groups,
+    select_working_group,
+)
 from pandaserver.taskbuffer.JediTaskSpec import (
     WORKFLOW_HOLDUP_BROKERAGE,
     WORKFLOW_HOLDUP_INPUT,
@@ -115,7 +119,9 @@ class PandaTaskStepHandler(BaseStepHandler):
         description authored, because a production chain names the account it runs under; a submitter
         without the role gets their own identity and the analysis task type written over anything the
         description asked for, so a workflow cannot submit work under another name or claim a task
-        type its submitter is not entitled to.
+        type its submitter is not entitled to. Without the role, a working group is checked to be one
+        whose production role the submitter holds, as insertTaskParamsPanda does, which for now only
+        warns about one that is not.
 
         Args:
             step_definition (dict): The step definition, carrying the submitter's credentials as
@@ -150,12 +156,22 @@ class PandaTaskStepHandler(BaseStepHandler):
             task_param_map["taskPriority"] = ANALYSIS_TASK_PRIORITY
             applied["taskType"] = ANALYSIS_TASK_TYPE
             applied["taskPriority"] = ANALYSIS_TASK_PRIORITY
-            # An official dataset belongs to a group, which only the submitter's FQANs can establish
-            if task_param_map.get("official") is True:
-                working_group = self.tbif.get_working_group(step_definition.get("fqans") or [])
-                if working_group:
-                    task_param_map["workingGroup"] = working_group
-                    applied["workingGroup"] = working_group
+            fqans = step_definition.get("fqans") or []
+            working_group = None
+            if not prod_role:
+                # A working group is one whose production role the submitter holds, as the FQANs establish.
+                # Only warned for now, to see who would be refused, and the working group is set as before
+                working_group, refusal = select_working_group(fqans, task_param_map)
+                if refusal is not None:
+                    tmp_log.warning(f"invalid working group: {refusal}")
+            if working_group is None and task_param_map.get("official") is True:
+                # An official dataset belongs to a group, which only the submitter's FQANs can establish
+                working_groups = get_production_working_groups(fqans)
+                if working_groups:
+                    working_group = working_groups[0]
+            if working_group is not None:
+                task_param_map["workingGroup"] = working_group
+                applied["workingGroup"] = working_group
         if applied:
             tmp_log.debug(f"applied submitter parameters {applied} (prod_role={prod_role})")
         return True, ""

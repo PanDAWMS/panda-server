@@ -116,12 +116,12 @@ def retry(
             old_parameters.update(new_parameters)
             final_task_parameters_json = json.dumps(old_parameters)
 
-            # retry with new parameters
+            # retry with new parameters. The FQANs check the working group as at submission
             ret = global_task_buffer.insertTaskParamsPanda(
                 final_task_parameters_json,
                 user,
                 production_role,
-                [],
+                get_fqan(req),
                 properErrorCode=True,
                 allowActiveTask=True,
             )

@@ -1170,11 +1170,6 @@ class TaskBuffer(_DBProxyAPI):
                 ret = None, f"The following DN is banned: DN={user_dn}"
         return ret
 
-    # get the working group of a submitter from their FQANs
-    def get_working_group(self, fqans: list[str]) -> str | None:
-        with self.proxyPool.get() as proxy:
-            return proxy.getWorkingGroup(fqans)
-
     # insert TaskParams
     def insertTaskParamsPanda(
         self,

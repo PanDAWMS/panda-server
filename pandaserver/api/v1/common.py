@@ -255,31 +255,20 @@ def is_authorized_to_read(req: PandaRequest, req_row: dict[str, Any]) -> tuple[b
 
 
 def extract_production_working_groups(fqans: list[str]) -> list[str]:
-    # Extract working groups with production role from FQANs
+    # Extract working groups with production role from FQANs, each with its prefixed variant
     wg_prod_roles: list[str] = []
-    for fqan in fqans:
-        # Match FQANs with 'Role=production' and extract the working group
-        match = re.search(r"/atlas/([^/]+)/Role=production", fqan)
-        if match:
-            working_group = match.group(1)
-            # Exclude 'usatlas' and ensure uniqueness
-            if working_group and working_group not in ["usatlas"] + wg_prod_roles:
-                wg_prod_roles.extend([working_group, f"gr_{working_group}"])  # Add group and prefixed variant
+    for working_group in CoreUtils.get_production_working_groups(fqans):
+        wg_prod_roles.extend([working_group, f"gr_{working_group}"])
 
     return wg_prod_roles
 
 
 def extract_primary_production_working_group(fqans: list[str]) -> str | None:
-    working_group = None
-    for fqan in fqans:
-        match = re.search("/[^/]+/([^/]+)/Role=production", fqan)
-        if match:
-            # ignore usatlas since it is used as atlas prod role
-            tmp_working_group = match.group(1)
-            if tmp_working_group not in ["", "usatlas"]:
-                working_group = tmp_working_group.split("-")[-1].lower()
-
-    return working_group
+    # the last working group with production role, in the short form job working groups end with, e.g. hdbs for phys-hdbs
+    working_groups = CoreUtils.get_production_working_groups(fqans)
+    if not working_groups:
+        return None
+    return working_groups[-1].split("-")[-1].lower()
 
 
 # security check
