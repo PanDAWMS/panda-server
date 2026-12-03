@@ -733,15 +733,15 @@ def getUsersJobsStats(tbIF: JediTaskBufferInterface, vo: str | None, prod_source
     # initialize
     ret_val = False
     ret_map = {}
-    # DB cache keys
+    # DB cache keys; separate for each prodSourceLabel since only jobs with the label are counted
     dc_main_key = "AtlasSites"
-    dc_sub_key = "UsersJobsStats"
+    dc_sub_key = f"UsersJobsStats_{prod_source_label}"
     # arguments for process lock
     this_prodsourcelabel = prod_source_label
     this_pid = this_pid = f"{socket.getfqdn().split('.')[0]}-{os.getpid()}_{os.getpgrp()}-broker"
     this_component = "Cache.UsersJobsStats"
     # local cache key; a must if not using global variable
-    local_cache_key = "_main"
+    local_cache_key = dc_sub_key
     # timestamps
     current_time = naive_utcnow()
     # condition of query
