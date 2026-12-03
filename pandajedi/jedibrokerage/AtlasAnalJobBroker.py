@@ -333,7 +333,8 @@ class AtlasAnalJobBroker(JobBrokerBase):
         # parameters about Analysis Stabilizer
         base_queue_length_per_pq = self.taskBufferIF.getConfigValue(ANALYSIS_COMPONENT, "BASE_QUEUE_LENGTH_PER_PQ", "jedi", taskSpec.vo)
         if base_queue_length_per_pq is None:
-            base_queue_length_per_pq = 100
+            # small enough not to let queues pile up at small sites, as the cap with gshare+resource_type did
+            base_queue_length_per_pq = 20
         base_expected_wait_hour_on_pq = self.taskBufferIF.getConfigValue(ANALYSIS_COMPONENT, "BASE_EXPECTED_WAIT_HOUR_ON_PQ", "jedi", taskSpec.vo)
         if base_expected_wait_hour_on_pq is None:
             base_expected_wait_hour_on_pq = 8
