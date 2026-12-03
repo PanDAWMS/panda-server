@@ -13,7 +13,6 @@ import importlib.abc
 import importlib.machinery
 import json
 import os
-import re
 import sys
 import types
 
@@ -152,13 +151,6 @@ class FakeTaskBuffer:
         if self.name_lookup_fails:
             return None
         return {name: info for name, info in self.existing_task_names.items() if name in task_names}
-
-    def get_working_group(self, fqans):
-        for fqan in fqans:
-            match = re.search("/[^/]+/([^/]+)/Role=production", fqan)
-            if match is not None:
-                return match.group(1)
-        return None
 
     def get_workflow_step(self, step_id):
         return self.steps.get(step_id)
@@ -455,6 +447,48 @@ def main():
     handler = PandaTaskStepHandler(tbif)
     handler.submit_target(make_step(prod_role=False, params=client_params, definition=dict(no_outputs, fqans=["/atlas/phys-higgs/Role=production"])))
     failures += not check("workingGroup left alone", "workingGroup" not in tbif.inserted[0])
+    # with the production roles of two groups, the output name tells which
+    params["taskName"] = "group.phys-susy.0f9c6b31_001_step1"
+    two_groups = ["/atlas/phys-higgs/Role=production", "/atlas/phys-susy/Role=production"]
+    tbif = make_tbif()
+    handler = PandaTaskStepHandler(tbif)
+    handler.submit_target(make_step(prod_role=False, params=params, definition=dict(no_outputs, fqans=two_groups)))
+    failures += not check(
+        "workingGroup resolved from the output name", tbif.inserted[0].get("workingGroup") == "phys-susy", tbif.inserted[0].get("workingGroup")
+    )
+    # a submitter holding the production role takes the first group of the FQANs
+    tbif = make_tbif()
+    handler = PandaTaskStepHandler(tbif)
+    handler.submit_target(make_step(prod_role=True, params=params, definition=dict(no_outputs, fqans=["/atlas/Role=production"] + two_groups)))
+    failures += not check(
+        "workingGroup of the first group with the role", tbif.inserted[0].get("workingGroup") == "phys-higgs", tbif.inserted[0].get("workingGroup")
+    )
+
+    print("\n=== a working group the submitter does not hold the production role of is only warned about ===")
+    params = copy.deepcopy(simul_params)
+    params["prodSourceLabel"] = "user"
+    tbif = make_tbif()
+    handler = PandaTaskStepHandler(tbif)
+    res = handler.submit_target(make_step(prod_role=False, params=params, definition=dict(fqans=["/atlas/phys-higgs/Role=production"])))
+    failures += not check("submitted", res.success is True, res.message)
+    failures += not check("workingGroup left as authored", tbif.inserted[0].get("workingGroup") == params["workingGroup"], tbif.inserted[0].get("workingGroup"))
+    # an official dataset of a group not held takes the group held, as before
+    params = copy.deepcopy(client_params)
+    params["official"] = True
+    params["workingGroup"] = "phys-susy"
+    tbif = make_tbif()
+    handler = PandaTaskStepHandler(tbif)
+    res = handler.submit_target(make_step(prod_role=False, params=params, definition=dict(no_outputs, fqans=["/atlas/phys-higgs/Role=production"])))
+    failures += not check("official submitted", res.success is True, res.message)
+    failures += not check("workingGroup of the group held", tbif.inserted[0].get("workingGroup") == "phys-higgs", tbif.inserted[0].get("workingGroup"))
+    # one held is kept, spelled as the FQANs spell it
+    params = copy.deepcopy(client_params)
+    params["workingGroup"] = "Phys-Higgs"
+    tbif = make_tbif()
+    handler = PandaTaskStepHandler(tbif)
+    res = handler.submit_target(make_step(prod_role=False, params=params, definition=dict(no_outputs, fqans=["/atlas/phys-higgs/Role=production"])))
+    failures += not check("submitted", res.success is True, res.message)
+    failures += not check("workingGroup as the FQANs spell it", tbif.inserted[0].get("workingGroup") == "phys-higgs", tbif.inserted[0].get("workingGroup"))
 
     print("\n=== a step naming no submitter is refused ===")
     tbif = make_tbif()

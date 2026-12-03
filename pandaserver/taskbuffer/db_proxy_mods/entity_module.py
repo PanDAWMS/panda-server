@@ -1320,15 +1320,6 @@ class EntityModule(BaseModule):
             self.dump_error_message(tmp_log)
             return "ERROR"
 
-    # get working group with production role
-    def getWorkingGroup(self, fqans: list[str]) -> str | None:
-        for fqan in fqans:
-            # check production role
-            match = re.search("/[^/]+/([^/]+)/Role=production", fqan)
-            if match is not None:
-                return match.group(1)
-        return None
-
     # update site data
     def updateSiteData(self, hostID: str, pilotRequests: dict[str, Any], interval: int = 3) -> bool:
         comment = " /* DBProxy.updateSiteData */"

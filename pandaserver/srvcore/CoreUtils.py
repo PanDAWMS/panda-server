@@ -161,6 +161,74 @@ def get_distinguished_name_list(distinguished_name: str) -> list[str]:
     return name_list
 
 
+# names of the output of official tasks, group.<working group>.* or the old group<yy>.<working group>.*
+_OFFICIAL_OUTPUT_NAME_PATTERN = re.compile(r"^group(\d{2})?\.([^.]+)\.")
+
+
+def get_production_working_groups(fqans: list[str]) -> list[str]:
+    """
+    Get the working groups whose production role the FQANs hold, e.g. phys-hdbs for
+    /atlas/phys-hdbs/Role=production. The production role of the VO itself, /atlas/Role=production,
+    is not of a working group, and usatlas is left out since its production role is taken as that
+    of the VO.
+
+    Args:
+        fqans (list): VOMS FQANs, from x509 or made from the groups claim of a token
+
+    Returns:
+        list: names of the working groups, in the order of the FQANs without duplicates
+    """
+    working_groups: list[str] = []
+    for fqan in fqans:
+        match = re.search("/[^/]+/([^/]+)/Role=production", fqan)
+        if match is None:
+            continue
+        working_group = match.group(1)
+        if working_group != "usatlas" and working_group not in working_groups:
+            working_groups.append(working_group)
+    return working_groups
+
+
+def select_working_group(fqans: list[str], task_params: dict[str, Any]) -> tuple[str | None, str | None]:
+    """
+    Select the working group of a task submitted without the production role, which has to be one
+    whose production role the submitter holds. An official task takes the one named in workingGroup,
+    else the one in the name of its output, group.<working group>.*, else the only one the submitter
+    holds. Any other task has a working group only when workingGroup names one.
+
+    Args:
+        fqans (list): VOMS FQANs of the submitter
+        task_params (dict): task parameters, of which workingGroup, official and taskName are read
+
+    Returns:
+        tuple: (working group, None) with the name as the FQANs spell it, (None, None) when the task
+            has no working group, or (None, message) when the submitter is not entitled to one
+    """
+    working_groups = get_production_working_groups(fqans)
+    is_official = task_params.get("official") is True
+    requested = task_params.get("workingGroup")
+    source = "workingGroup"
+    if requested in ["", None, "NULL"]:
+        requested = None
+        if is_official:
+            match = _OFFICIAL_OUTPUT_NAME_PATTERN.search(str(task_params.get("taskName", "")))
+            if match is not None:
+                requested = match.group(2)
+                source = "the output name"
+    if requested is None:
+        if not is_official:
+            return None, None
+        if len(working_groups) == 1:
+            return working_groups[0], None
+        if not working_groups:
+            return None, "an official task requires the production role of a working group"
+        return None, f"the working group of the official task is ambiguous among {working_groups}. Set workingGroup (--workingGroup) to one of them"
+    for working_group in working_groups:
+        if working_group.lower() == str(requested).lower():
+            return working_group, None
+    return None, f"the working group {requested} given by {source} is not one with the production role {working_groups}"
+
+
 def normalize_cpu_model(cpu_model: str) -> str:
     cpu_model = cpu_model.upper()
     # Remove GHz, cache sizes, and redundant words

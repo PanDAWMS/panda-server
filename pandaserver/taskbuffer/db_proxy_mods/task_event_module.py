@@ -3511,11 +3511,20 @@ class TaskEventModule(BaseModule):
             if not prodRole or "taskType" not in taskParamsJson:
                 taskParamsJson["taskType"] = "anal"
                 taskParamsJson["taskPriority"] = 1000
-                # extract working group
-                if "official" in taskParamsJson and taskParamsJson["official"] is True:
-                    workingGroup = get_entity_module(self).getWorkingGroup(fqans)
-                    if workingGroup is not None:
-                        taskParamsJson["workingGroup"] = workingGroup
+                workingGroup = None
+                if not prodRole:
+                    # the working group has to be one whose production role the user holds. Only warned
+                    # for now, to see who would be refused, and the working group is set as before
+                    workingGroup, wgErrMsg = CoreUtils.select_working_group(fqans, taskParamsJson)
+                    if wgErrMsg is not None:
+                        tmp_log.warning(f"invalid working group: {wgErrMsg}")
+                if workingGroup is None and "official" in taskParamsJson and taskParamsJson["official"] is True:
+                    # extract working group
+                    workingGroups = CoreUtils.get_production_working_groups(fqans)
+                    if workingGroups:
+                        workingGroup = workingGroups[0]
+                if workingGroup is not None:
+                    taskParamsJson["workingGroup"] = workingGroup
 
             tmp_log.debug(f"taskName={taskParamsJson['taskName']}")
             schemaDEFT = panda_config.schemaDEFT
