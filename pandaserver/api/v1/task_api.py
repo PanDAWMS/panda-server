@@ -1366,7 +1366,7 @@ def change_modification_time(req: PandaRequest, task_id: int, hour_offset: int) 
 
 
 @request_validation(_logger, secure=True, request_method="POST", task_owner=True, task_buffer=lambda: global_task_buffer)
-def change_priority(req: PandaRequest, task_id: int, priority: int) -> dict[str, Any]:
+def change_priority(req: PandaRequest, task_id: int, priority: int, as_analysis_user: bool = False) -> dict[str, Any]:
     """
     Change priority
 
@@ -1378,6 +1378,10 @@ def change_priority(req: PandaRequest, task_id: int, priority: int) -> dict[str,
     allowed at submission. Only the task priority changes: the queued jobs keep the priority calculated for their user, so
     the task priority orders the jobs generated from now on among the user's tasks, as at submission.
 
+    With production role and as_analysis_user, the rules for users without production role apply, for services such as
+    ProdSys that change the priority on behalf of a user with a production role account. The ownership of the task is
+    then not checked: the service does it for its users.
+
     API details:
         HTTP Method: POST
         Path: /v1/task/change_priority
@@ -1386,6 +1390,7 @@ def change_priority(req: PandaRequest, task_id: int, priority: int) -> dict[str,
         req(PandaRequest): internally generated request object
         task_id(int): JEDI task ID
         priority(int): new priority for the task
+        as_analysis_user(bool, optional): with production role, apply the rules for users without production role. Defaults to False.
 
     Returns:
         dict: The system response `{"success": success, "message": message, "data": data}`.
@@ -1394,7 +1399,7 @@ def change_priority(req: PandaRequest, task_id: int, priority: int) -> dict[str,
         None: Not used. On success the message field says how many tasks were changed, e.g.
             "1 tasks changed"; otherwise it says why nothing was changed (e.g. "Task not found").
     """
-    tmp_logger = LogWrapper(_logger, f"change_priority < task_id={task_id} priority={priority} >")
+    tmp_logger = LogWrapper(_logger, f"change_priority < task_id={task_id} priority={priority} as_analysis_user={as_analysis_user} >")
     tmp_logger.debug("Start")
 
     # check task_id
@@ -1412,12 +1417,13 @@ def change_priority(req: PandaRequest, task_id: int, priority: int) -> dict[str,
         return generate_response(False, message="priority must be an integer")
 
     is_production_role = has_production_role(req)
-    if is_production_role:
+    use_production_rules = is_production_role and not as_analysis_user
+    if use_production_rules:
         n_tasks_changed = global_task_buffer.changeTaskPriorityPanda(task_id, priority)
     else:
-        # the task owner, since request_validation let the request through
+        # the task owner, since request_validation let the request through, or production role acting as a user
         if not JobUtils.min_user_task_priority <= priority <= JobUtils.max_user_task_priority:
-            message = f"priority must be between {JobUtils.min_user_task_priority} and {JobUtils.max_user_task_priority} without production role"
+            message = f"priority must be between {JobUtils.min_user_task_priority} and {JobUtils.max_user_task_priority} for analysis users"
             tmp_logger.error(f"Failed: {message}")
             return generate_response(False, message=message)
         n_tasks_changed = global_task_buffer.change_analysis_task_priority(task_id, priority)
@@ -1427,11 +1433,15 @@ def change_priority(req: PandaRequest, task_id: int, priority: int) -> dict[str,
         return generate_response(False, message="Exception while changing the priority")
 
     if n_tasks_changed == 0:
-        if is_production_role:  # no tasks were changed should mean that it doesn't exist
+        if use_production_rules:  # no tasks were changed should mean that it doesn't exist
             tmp_logger.error("Failed due to task not found")
             return generate_response(False, message="Task not found")
-        # the owner was found in request_validation, so the task exists but is not an analysis task
-        message = "only analysis tasks can be changed without production role"
+        if is_production_role:
+            # as_analysis_user skips the ownership check, so the task may not exist either
+            message = "Task not found or not an analysis task"
+        else:
+            # the owner was found in request_validation, so the task exists but is not an analysis task
+            message = "only analysis tasks can be changed without production role"
         tmp_logger.error(f"Failed: {message}")
         return generate_response(False, message=message)
 
