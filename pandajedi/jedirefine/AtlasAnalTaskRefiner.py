@@ -113,8 +113,8 @@ class AtlasAnalTaskRefiner(TaskRefinerBase):
         if "useLocalIO" not in taskParamMap and "allowInputLAN" not in taskParamMap:
             taskParamMap["allowInputLAN"] = "use"
         # current priority
-        if "currentPriority" in taskParamMap and (taskParamMap["currentPriority"] < 900 or taskParamMap["currentPriority"] > 1100):
-            taskParamMap["currentPriority"] = 1000
+        if "currentPriority" in taskParamMap and not (JobUtils.min_user_task_priority <= taskParamMap["currentPriority"] <= JobUtils.max_user_task_priority):
+            taskParamMap["currentPriority"] = JobUtils.default_user_task_priority
         isSU, isSG = self.taskBufferIF.isSuperUser(taskParamMap["userName"])
         if isSU or (isSG and "workingGroup" in taskParamMap):
             # super high priority to jump over others
