@@ -17,6 +17,11 @@ from pandacommon.pandautils.PandaUtils import naive_utcnow
 
 from pandaserver.dataservice.ddm import rucioAPI
 from pandaserver.srvcore.CoreUtils import clean_user_id
+
+# The base classes of the plugins PLUGIN_RAW_MAP names: get_plugin() imports the plugin
+# classes themselves at run time, so the values it hands out are annotated with these
+from pandaserver.workflow.data_handler_plugins.base_data_handler import BaseDataHandler
+from pandaserver.workflow.step_handler_plugins.base_step_handler import BaseStepHandler
 from pandaserver.workflow.workflow_base import (
     WFDataProcessResult,
     WFDataSpec,
@@ -556,7 +561,7 @@ class WorkflowInterface(object):
                         # child workflow not yet created; nothing to cancel
                         target_is_cancelled = True
                 else:
-                    step_handler = self.get_plugin("step_handler", step_spec.flavor)
+                    step_handler: BaseStepHandler | None = self.get_plugin("step_handler", step_spec.flavor)
                     if step_handler is None:
                         tmp_log.warning(f"Step handler plugin not found for flavor {step_spec.flavor}; skipped target cancellation")
                     else:
@@ -1440,7 +1445,7 @@ class WorkflowInterface(object):
             if data_spec.status in WFDataStatus.done_statuses:
                 tmp_log.debug(f"Output data spec {output_data_name} already done (status={data_spec.status}); skipped")
                 continue
-            data_handler = self.get_plugin("data_handler", data_spec.flavor)
+            data_handler: BaseDataHandler | None = self.get_plugin("data_handler", data_spec.flavor)
             if data_handler is None:
                 tmp_log.warning(f"No data handler plugin for flavor {data_spec.flavor}; skipped")
                 continue
@@ -1565,7 +1570,7 @@ class WorkflowInterface(object):
         try:
             # Check data availability
             # Get the data handler plugin
-            data_handler = self.get_plugin("data_handler", data_spec.flavor)
+            data_handler: BaseDataHandler | None = self.get_plugin("data_handler", data_spec.flavor)
             if data_handler is None:
                 process_result.message = f"Data handler plugin not found for flavor {data_spec.flavor}"
                 tmp_log.error(f"{process_result.message}")
@@ -1730,7 +1735,7 @@ class WorkflowInterface(object):
         try:
             original_status = data_spec.status
             # Get the data handler plugin
-            data_handler = self.get_plugin("data_handler", data_spec.flavor)
+            data_handler: BaseDataHandler | None = self.get_plugin("data_handler", data_spec.flavor)
             if data_handler is None:
                 process_result.message = f"Data handler plugin not found for flavor {data_spec.flavor}"
                 tmp_log.error(f"{process_result.message}")
@@ -1838,7 +1843,7 @@ class WorkflowInterface(object):
         try:
             original_status = data_spec.status
             # Get the data handler plugin
-            data_handler = self.get_plugin("data_handler", data_spec.flavor)
+            data_handler: BaseDataHandler | None = self.get_plugin("data_handler", data_spec.flavor)
             if data_handler is None:
                 process_result.message = f"Data handler plugin not found for flavor {data_spec.flavor}"
                 tmp_log.error(f"{process_result.message}")
@@ -2348,7 +2353,7 @@ class WorkflowInterface(object):
             if step_spec.flavor in NATIVE_SUB_WORKFLOW_STEP_FLAVORS:
                 submit_result = self.submit_sub_workflow(step_spec)
             else:
-                step_handler = self.get_plugin("step_handler", step_spec.flavor)
+                step_handler: BaseStepHandler | None = self.get_plugin("step_handler", step_spec.flavor)
                 if step_handler is None:
                     process_result.message = f"Step handler plugin not found for flavor {step_spec.flavor}"
                     tmp_log.error(f"{process_result.message}")
@@ -2429,7 +2434,7 @@ class WorkflowInterface(object):
             if step_spec.flavor in NATIVE_SUB_WORKFLOW_STEP_FLAVORS:
                 check_result = self.check_sub_workflow(step_spec)
             else:
-                step_handler = self.get_plugin("step_handler", step_spec.flavor)
+                step_handler: BaseStepHandler | None = self.get_plugin("step_handler", step_spec.flavor)
                 if step_handler is None:
                     process_result.message = f"Step handler plugin not found for flavor {step_spec.flavor}"
                     tmp_log.error(f"{process_result.message}")
@@ -2527,7 +2532,7 @@ class WorkflowInterface(object):
             if step_spec.flavor in NATIVE_SUB_WORKFLOW_STEP_FLAVORS:
                 check_result = self.check_sub_workflow(step_spec)
             else:
-                step_handler = self.get_plugin("step_handler", step_spec.flavor)
+                step_handler: BaseStepHandler | None = self.get_plugin("step_handler", step_spec.flavor)
                 if step_handler is None:
                     process_result.message = f"Step handler plugin not found for flavor {step_spec.flavor}"
                     tmp_log.error(f"{process_result.message}")
