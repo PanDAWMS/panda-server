@@ -150,6 +150,45 @@ class MiscStandaloneModule(BaseModule):
             self.dump_error_message(tmp_log)
             return None
 
+    def change_analysis_task_priority(self, jedi_task_id: int, new_priority: int) -> int | None:
+        """
+        Change the priority of an analysis task, leaving the priorities of its jobs as they are
+
+        Unlike changeTaskPriorityPanda, the queued jobs keep the priority calculated for their user,
+        so the task priority only orders the jobs JEDI generates from now on, as at submission.
+
+        Args:
+            jedi_task_id(int): JEDI task ID
+            new_priority(int): new priority of the task
+
+        Returns:
+            int | None: the number of tasks changed, 0 when there is no analysis task with the ID,
+                None on a database error
+        """
+        comment = " /* DBProxy.change_analysis_task_priority */"
+        tmp_log = self.create_tagged_logger(comment, f"<jediTaskID={jedi_task_id}>")
+        tmp_log.debug(f"new_priority={new_priority}")
+        try:
+            # analysis tasks only, since their jobs get their priorities per user
+            sql_update_task = f"UPDATE {panda_config.schemaJEDI}.JEDI_Tasks SET currentPriority=:newPriority WHERE jediTaskID=:jediTaskID AND prodSourceLabel=:prodSourceLabel"
+            sql_update_deft = f"UPDATE {panda_config.schemaDEFT}.T_TASK SET current_priority=:newPriority, timestamp=CURRENT_DATE WHERE taskid=:jediTaskID"
+
+            self.conn.begin()
+            var_map: dict[str, Any] = {":jediTaskID": jedi_task_id, ":newPriority": new_priority, ":prodSourceLabel": "user"}
+            self.cur.execute(sql_update_task + comment, var_map)
+            n_rows: int = self.cur.rowcount
+            if n_rows == 1:
+                var_map = {":jediTaskID": jedi_task_id, ":newPriority": new_priority}
+                self.cur.execute(sql_update_deft + comment, var_map)
+            if not self._commit():
+                raise RuntimeError("Commit error")
+            tmp_log.debug(f"done with {n_rows}")
+            return n_rows
+        except Exception:
+            self._rollback()
+            self.dump_error_message(tmp_log)
+            return None
+
     # get jediTaskID from taskName
     def getTaskIDwithTaskNameJEDI(self, userName: str, taskName: str) -> int | None:
         comment = " /* DBProxy.getTaskIDwithTaskNameJEDI */"

@@ -3510,7 +3510,7 @@ class TaskEventModule(BaseModule):
             # set task type
             if not prodRole or "taskType" not in taskParamsJson:
                 taskParamsJson["taskType"] = "anal"
-                taskParamsJson["taskPriority"] = 1000
+                taskParamsJson["taskPriority"] = JobUtils.default_user_task_priority
                 workingGroup = None
                 if not prodRole:
                     # the working group has to be one whose production role the user holds. Only warned
