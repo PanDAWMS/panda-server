@@ -3510,7 +3510,7 @@ class TaskEventModule(BaseModule):
             # set task type
             if not prodRole or "taskType" not in taskParamsJson:
                 taskParamsJson["taskType"] = "anal"
-                taskParamsJson["taskPriority"] = 1000
+                taskParamsJson["taskPriority"] = JobUtils.default_user_task_priority
                 # extract working group
                 if "official" in taskParamsJson and taskParamsJson["official"] is True:
                     workingGroup = get_entity_module(self).getWorkingGroup(fqans)

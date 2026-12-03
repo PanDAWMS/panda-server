@@ -36,6 +36,12 @@ job_labels = [ANALY_PS, PROD_PS]
 # priority of tasks to jumbo over others
 priorityTasksToJumpOver = 1500
 
+# default priority of analysis tasks, and the range of priorities users can give them,
+# at submission and afterwards without production role
+default_user_task_priority = 1000
+min_user_task_priority = 900
+max_user_task_priority = 1100
+
 
 def translate_prodsourcelabel_to_jobtype(queue_type: str | None, prodsourcelabel: str | None) -> str | None:
     if prodsourcelabel in analy_sources:

@@ -24,7 +24,7 @@ from pandaserver.api.v1.common import (
 from pandaserver.config import panda_config
 from pandaserver.srvcore.CoreUtils import clean_user_id, make_reassign_comment
 from pandaserver.srvcore.panda_request import PandaRequest
-from pandaserver.taskbuffer import task_split_rules
+from pandaserver.taskbuffer import JobUtils, task_split_rules
 from pandaserver.taskbuffer.JediTaskSpec import JediTaskSpec
 from pandaserver.taskbuffer.TaskBuffer import TaskBuffer
 
@@ -1365,12 +1365,18 @@ def change_modification_time(req: PandaRequest, task_id: int, hour_offset: int) 
     return generate_response(True, message=f"{n_tasks_changed} tasks changed")
 
 
-@request_validation(_logger, secure=True, production=True, request_method="POST")
+@request_validation(_logger, secure=True, request_method="POST", task_owner=True, task_buffer=lambda: global_task_buffer)
 def change_priority(req: PandaRequest, task_id: int, priority: int) -> dict[str, Any]:
     """
     Change priority
 
-    Change the priority of a given task. Requires a secure connection and production role.
+    Change the priority of a given task. Requires a secure connection, and either production role or being the owner of the task.
+
+    With production role, any task can be given any priority, and the queued jobs of the task get the same priority.
+
+    Without production role, users can change only their own analysis tasks, to a priority between 900 and 1100, the range
+    allowed at submission. Only the task priority changes: the queued jobs keep the priority calculated for their user, so
+    the task priority orders the jobs generated from now on among the user's tasks, as at submission.
 
     API details:
         HTTP Method: POST
@@ -1405,15 +1411,29 @@ def change_priority(req: PandaRequest, task_id: int, priority: int) -> dict[str,
         tmp_logger.error("Failed due to invalid priority")
         return generate_response(False, message="priority must be an integer")
 
-    n_tasks_changed = global_task_buffer.changeTaskPriorityPanda(task_id, priority)
+    is_production_role = has_production_role(req)
+    if is_production_role:
+        n_tasks_changed = global_task_buffer.changeTaskPriorityPanda(task_id, priority)
+    else:
+        # the task owner, since request_validation let the request through
+        if not JobUtils.min_user_task_priority <= priority <= JobUtils.max_user_task_priority:
+            message = f"priority must be between {JobUtils.min_user_task_priority} and {JobUtils.max_user_task_priority} without production role"
+            tmp_logger.error(f"Failed: {message}")
+            return generate_response(False, message=message)
+        n_tasks_changed = global_task_buffer.change_analysis_task_priority(task_id, priority)
 
     if n_tasks_changed is None:  # method excepted
         tmp_logger.error("Failed due to exception while changing the priority")
         return generate_response(False, message="Exception while changing the priority")
 
-    if n_tasks_changed == 0:  # no tasks were changed should mean that it doesn't exist
-        tmp_logger.error("Failed due to task not found")
-        return generate_response(False, message="Task not found")
+    if n_tasks_changed == 0:
+        if is_production_role:  # no tasks were changed should mean that it doesn't exist
+            tmp_logger.error("Failed due to task not found")
+            return generate_response(False, message="Task not found")
+        # the owner was found in request_validation, so the task exists but is not an analysis task
+        message = "only analysis tasks can be changed without production role"
+        tmp_logger.error(f"Failed: {message}")
+        return generate_response(False, message=message)
 
     tmp_logger.debug("Done")
 
