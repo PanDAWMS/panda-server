@@ -473,9 +473,7 @@ def hasZeroShare(site_spec: SiteSpec.SiteSpec, task_spec: JediTaskSpec, ignore_p
                     # checks for other sites and tasks overwrite the result
                     tmpStat = eval(f"{task_spec.currentPriority}{tmp_priority}")
                     if not tmpStat:
-                        tmp_log.debug(
-                            f" priority check for {site_spec.sitename}, task.currentPriority={task_spec.currentPriority}{tmp_priority} = {tmpStat}"
-                            )
+                        tmp_log.debug(f" priority check for {site_spec.sitename}, task.currentPriority={task_spec.currentPriority}{tmp_priority} = {tmpStat}")
                         continue
                 except Exception as e:
                     tmp_log.error(f" priority check for {site_spec.sitename} failed with {str(e)}")
