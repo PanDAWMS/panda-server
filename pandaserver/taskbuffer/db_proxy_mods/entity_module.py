@@ -427,17 +427,21 @@ class EntityModule(BaseModule):
         # Share not found
         return False
 
-    def reassignShare(self, jedi_task_ids: list[int], gshare: str, reassign_running: bool) -> tuple[int, str | None]:
+    def reassignShare(self, jedi_task_ids: list[int], gshare: str, reassign_running: bool, skip_locked: bool = True) -> tuple[int, str | None]:
         """
         Will reassign all tasks and their jobs that have not yet completed to specified share
         @param jedi_task_ids: task ids
         @param gshare: dest share
         @param reassign_running: whether to reassign running jobs
+        @param skip_locked: whether to leave out tasks locked by a JEDI agent. Periodic callers keep the default
+                            and catch the task on a later run; a one-off request passes False so it is not lost
+        @return: return code (0 when no error occurred, 1 when the share is not a leaf share, -1 on a database error)
+                 and a message, which on success lists the tasks that were skipped, if any
         """
 
         comment = " /* DBProxy.reassignShare */"
         tmp_log = self.create_tagged_logger(comment)
-        tmp_log.debug(f"Start reassigning {jedi_task_ids} to gshare={gshare} and reassign_running={reassign_running}")
+        tmp_log.debug(f"Start reassigning {jedi_task_ids} to gshare={gshare} and reassign_running={reassign_running} skip_locked={skip_locked}")
 
         try:
             if not self.is_valid_share(gshare):
@@ -449,6 +453,10 @@ class EntityModule(BaseModule):
 
             # begin transaction
             self.conn.begin()
+
+            # tasks that were not reassigned because they are locked (with skip_locked) or do not exist
+            skipped_task_ids = []
+            skip_reason = "are locked or do not exist" if skip_locked else "do not exist"
 
             # update in shards of 100 task ids
             for shard in create_shards(jedi_task_ids, 100):
@@ -463,9 +471,11 @@ class EntityModule(BaseModule):
                     shard_taskid_set.add(jedi_task_id)
                 jtid_bindings = ",".join(f":jtid{i}" for i in range(len(shard_taskid_set)))
 
-                # select only tasks without lock
-                sql_tasks_not_locked = f"SELECT jediTaskID FROM ATLAS_PANDA.JEDI_Tasks WHERE jediTaskID IN ({jtid_bindings}) AND lockedBy IS NULL "
-                self.cur.execute(sql_tasks_not_locked + comment, var_map)
+                # select the tasks to update, leaving out the locked ones if requested
+                sql_tasks_to_update = f"SELECT jediTaskID FROM ATLAS_PANDA.JEDI_Tasks WHERE jediTaskID IN ({jtid_bindings}) "
+                if skip_locked:
+                    sql_tasks_to_update += "AND lockedBy IS NULL "
+                self.cur.execute(sql_tasks_to_update + comment, var_map)
                 res = self.cur.fetchall()
 
                 # Update the bindings and prepare var map
@@ -478,9 +488,10 @@ class EntityModule(BaseModule):
                     i += 1
                     good_taskid_set.add(jedi_task_id)
                 jtid_bindings = ",".join(f":jtid{i}" for i in range(len(good_taskid_set)))
-                locked_taskid_set = shard_taskid_set - good_taskid_set
-                if locked_taskid_set:
-                    tmp_log.debug(f"skip locked tasks: {','.join([str(i) for i in locked_taskid_set])}")
+                skipped_taskid_set = shard_taskid_set - good_taskid_set
+                if skipped_taskid_set:
+                    tmp_log.debug(f"skip tasks that {skip_reason}: {','.join([str(i) for i in skipped_taskid_set])}")
+                    skipped_task_ids.extend(sorted(skipped_taskid_set))
 
                 # Skip if there are no tasks to update
                 if not jtid_bindings:
@@ -519,6 +530,8 @@ class EntityModule(BaseModule):
                 raise RuntimeError("Commit error")
 
             tmp_log.debug("done")
+            if skipped_task_ids:
+                return 0, f"skipped tasks that {skip_reason}: {','.join(str(i) for i in skipped_task_ids)}"
             return 0, None
 
         except Exception:

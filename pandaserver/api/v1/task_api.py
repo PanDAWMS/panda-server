@@ -718,8 +718,12 @@ def reassign_global_share(req: PandaRequest, task_id_list: List[int], share: str
         dict: The system response `{"success": success, "message": message, "data": data}`.
 
     Response data:
-        int: 0 when the share was reassigned, -1 on a database error.
+        int: 0 when no error occurred, 1 when the share is not a leaf share, -1 on a database error.
         On failure: null when task_id_list is not a list or share is not a string.
+        Tasks are reassigned even when a JEDI agent has them locked.
+        A success can still leave tasks unchanged: task IDs that do not exist are skipped,
+        and the message then lists them, e.g. "skipped tasks that do not exist: 123,456".
+        The message is null when every task was reassigned.
     """
 
     tmp_logger = LogWrapper(_logger, f"reassign_global_share < task_id_list={task_id_list} share={share} reassign_running_jobs={reassign_running_jobs} >")
@@ -729,7 +733,8 @@ def reassign_global_share(req: PandaRequest, task_id_list: List[int], share: str
         tmp_logger.error("Failed due to invalid task list")
         return generate_response(False, message="wrong parameters: task_ids must be list and share must be string")
 
-    code, message = global_task_buffer.reassignShare(task_id_list, share, reassign_running_jobs)
+    # a one-off request must not be dropped because a JEDI agent holds the task at that moment
+    code, message = global_task_buffer.reassignShare(task_id_list, share, reassign_running_jobs, skip_locked=False)
     success = code == 0
 
     tmp_logger.debug("Done")
