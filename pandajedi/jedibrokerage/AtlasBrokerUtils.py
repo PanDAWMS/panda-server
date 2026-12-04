@@ -472,14 +472,13 @@ def hasZeroShare(site_spec: SiteSpec.SiteSpec, task_spec: JediTaskSpec, ignore_p
                     # eval to a local, since exec'ing into the module globals let concurrent
                     # checks for other sites and tasks overwrite the result
                     tmpStat = eval(f"{task_spec.currentPriority}{tmp_priority}")
-                    tmp_log.debug(
-                        f"Priority check for {site_spec.sitename}, {task_spec.currentPriority}): {task_spec.currentPriority}{tmp_priority} = {tmpStat}"
-                    )
                     if not tmpStat:
+                        tmp_log.debug(
+                            f" priority check for {site_spec.sitename}, task.currentPriority={task_spec.currentPriority}{tmp_priority} = {tmpStat}"
+                            )
                         continue
-                except Exception:
-                    error_type, error_value = sys.exc_info()[:2]
-                    tmp_log.error(f"Priority check for {site_spec.sitename} failed with {error_type}:{error_value}")
+                except Exception as e:
+                    tmp_log.error(f" priority check for {site_spec.sitename} failed with {str(e)}")
 
             # check fair share value
             # if 0, we need to skip the site
