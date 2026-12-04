@@ -687,7 +687,7 @@ class ContentsFeederThread(WorkerThread):
                                         taskParamMap["nFiles"] -= nFilesUnique
                                 # reduce the number of files for scout
                                 if useScout:
-                                    nChunksForScout = max(nChunksForScout - (nChunksForScoutDS - diagMap["nChunksForScout"]), 0)
+                                    nChunksForScout = max(nChunksForScout - diagMap["nChunksUsedForScout"], 0)
                                 # number of master input files
                                 if datasetSpec.isMaster():
                                     checkedMaster = True
