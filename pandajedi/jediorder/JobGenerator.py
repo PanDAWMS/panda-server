@@ -1646,6 +1646,8 @@ class JobGeneratorThread(WorkerThread):
                         jobSpec.set_on_site_merging()
                     if inputChunk.isMerging:
                         jobSpec.set_pmerge_job_flag()
+                    # flags propagated from task parameters to the pilot as they are
+                    jobSpec.set_pilot_pass_through_flags(taskParamMap)
                     # set task queued time
                     jobSpec.set_task_queued_time(task_queued_time)
                     # extract middle name

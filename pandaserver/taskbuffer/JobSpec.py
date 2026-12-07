@@ -372,6 +372,15 @@ class JobSpec(object):
         "useZipToPin": "uz",
         "writeInputToFile": "wf",
     }
+    # flags which are only propagated from task parameters to the pilot without changing
+    # the behavior of JEDI or the server. they bypass splitRule and are recorded in
+    # specialHandling so that a new flag needs only one entry here.
+    # task parameter key -> (specialHandling tag, key in the job description for the pilot)
+    # use "zz" followed by a sequence number (zz0, zz1, ...) as the tag to keep them apart
+    # from the tags in _tagForSH
+    _pilot_pass_through_flags: dict[str, tuple[str, str]] = {
+        "useIaaS": ("zz0", "useIaaS"),
+    }
 
     # constructor
     def __init__(self) -> None:
@@ -681,6 +690,30 @@ class JobSpec(object):
         if self._tagForSH[key] not in items:
             items.append(self._tagForSH[key])
         self.specialHandling = ",".join(items)
+
+    def set_pilot_pass_through_flags(self, task_params: dict[str, Any]) -> None:
+        """
+        Record pass-through flags enabled in task parameters into specialHandling.
+
+        :param task_params: Task parameters of the task the job belongs to.
+        """
+        items = [] if self.specialHandling in [None, "", "NULL"] else self.specialHandling.split(",")
+        for param_key, (sh_tag, _) in self._pilot_pass_through_flags.items():
+            if task_params.get(param_key) and sh_tag not in items:
+                items.append(sh_tag)
+        if items:
+            self.specialHandling = ",".join(items)
+
+    def get_pilot_pass_through_flags(self) -> list[str]:
+        """
+        Get the keys of pass-through flags to set in the job description for the pilot.
+
+        :return: Keys in the job description for the pilot.
+        """
+        if self.specialHandling in [None, "", "NULL"]:
+            return []
+        items = self.specialHandling.split(",")
+        return [pilot_key for sh_tag, pilot_key in self._pilot_pass_through_flags.values() if sh_tag in items]
 
     # get mode for alternative stage-out
     def getAltStgOut(self) -> str | None:
@@ -1160,6 +1193,43 @@ class JobSpec(object):
             items = self.specialHandling.split(",")
         items.append(f"{self._tagForSH['taskQueuedTime']}={queued_time}")
         self.specialHandling = ",".join(items)
+
+
+# substrings which some code looks for in the whole specialHandling string instead of its items:
+# "express" bumps the priority in insertNewJob, and "debug" is removed with re.sub when debug
+# mode is turned off, so a tag containing either would be misread or broken
+_reserved_substrings = ("express", "debug")
+
+
+def _check_pilot_pass_through_tags() -> None:
+    """
+    Check the specialHandling tags of JobSpec._pilot_pass_through_flags.
+
+    The tags share the specialHandling namespace with JobSpec._tagForSH, so each tag must start
+    with "zz", be unique, avoid _reserved_substrings, and contain no separator.
+
+    This runs when the module is imported, so a bad entry makes the import fail. Since every
+    service imports JobSpec, an error here would stop them all at startup. CI catches it
+    before deployment: the slots-import hook in .pre-commit-config.yaml imports this module,
+    and the syntax-check workflow runs pre-commit on every pull request.
+
+    :raises ValueError: If a tag breaks any of the rules above.
+    """
+    reserved = set(JobSpec._tagForSH.values())
+    seen: set[str] = set()
+    for param_key, (sh_tag, _) in JobSpec._pilot_pass_through_flags.items():
+        if not sh_tag.startswith("zz"):
+            raise ValueError(f"specialHandling tag '{sh_tag}' for pass-through flag '{param_key}' does not start with 'zz'")
+        if sh_tag in reserved or sh_tag in seen:
+            raise ValueError(f"specialHandling tag '{sh_tag}' for pass-through flag '{param_key}' is already used")
+        if any(substring in sh_tag for substring in _reserved_substrings):
+            raise ValueError(f"specialHandling tag '{sh_tag}' for pass-through flag '{param_key}' contains one of {_reserved_substrings}")
+        if "," in sh_tag or ":" in sh_tag or "=" in sh_tag:
+            raise ValueError(f"specialHandling tag '{sh_tag}' for pass-through flag '{param_key}' contains a separator")
+        seen.add(sh_tag)
+
+
+_check_pilot_pass_through_tags()
 
 
 # utils
