@@ -4118,7 +4118,7 @@ class TaskEventModule(BaseModule):
             return {}
 
     # get details of JediTask
-    def getJediTaskDetails(self, jediTaskID: int, fullFlag: bool, withTaskInfo: bool) -> dict[str, Any]:
+    def getJediTaskDetails(self, jediTaskID: int, fullFlag: bool, withTaskInfo: bool) -> dict[str, Any] | None:
         comment = " /* DBProxy.getJediTaskDetails */"
         tmp_log = self.create_tagged_logger(comment, f"jediTaskID={jediTaskID}")
         tmp_log.debug(f"full={fullFlag}")
@@ -4135,22 +4135,22 @@ class TaskEventModule(BaseModule):
             sqlT = f"SELECT status FROM {panda_config.schemaJEDI}.JEDI_Tasks WHERE jediTaskID=:jediTaskID "
             # sql to get datasets
             sqlD = (
-                "SELECT datasetID,datasetName,containerName,type,nFiles,nFilesTobeUsed,nFilesFinished,nFilesFailed,masterID,nFilesUsed,nFilesOnHold "
+                "SELECT datasetID, datasetName, containerName, type, nFiles, nFilesTobeUsed, nFilesFinished, nFilesFailed, masterID, nFilesUsed, nFilesOnHold "
                 f"FROM {panda_config.schemaJEDI}.JEDI_Datasets "
                 "WHERE jediTaskID=:jediTaskID "
             )
             # sql to get PandaIDs
             sqlP = (
-                f"SELECT PandaID,COUNT(*) FROM {panda_config.schemaJEDI}.JEDI_Dataset_Contents "
+                f"SELECT PandaID, COUNT(*) FROM {panda_config.schemaJEDI}.JEDI_Dataset_Contents "
                 "WHERE jediTaskID=:jediTaskID AND datasetID=:datasetID AND PandaID IS NOT NULL "
                 "GROUP BY PandaID "
             )
             # sql to get job status
             sqlJS = (
-                "SELECT PandaID,jobStatus,processingType FROM ATLAS_PANDA.jobsDefined4 "
+                "SELECT PandaID, jobStatus, processingType FROM ATLAS_PANDA.jobsDefined4 "
                 "WHERE jediTaskID=:jediTaskID AND prodSourceLabel=:prodSourceLabel "
                 "UNION "
-                "SELECT PandaID,jobStatus,processingType FROM ATLAS_PANDA.jobsActive4 "
+                "SELECT PandaID, jobStatus, processingType FROM ATLAS_PANDA.jobsActive4 "
                 "WHERE jediTaskID=:jediTaskID AND prodSourceLabel=:prodSourceLabel "
             )
             varMap: dict[str, Any] = {":jediTaskID": jediTaskID}
@@ -4163,7 +4163,11 @@ class TaskEventModule(BaseModule):
                 self.cur.execute(sqlT + comment, varMap)
                 resT = self.cur.fetchone()
                 if resT is None:
-                    raise RuntimeError("No task info")
+                    # not an error: the caller asked for a task that doesn't exist
+                    if not self._commit():
+                        raise RuntimeError("Commit error")
+                    tmp_log.debug("Task not found")
+                    return None
                 retDict["status"] = resT[0]
             # get datasets
             self.cur.execute(sqlD + comment, varMap)
