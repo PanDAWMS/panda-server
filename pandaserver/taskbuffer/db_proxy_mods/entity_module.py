@@ -2958,6 +2958,10 @@ class EntityModule(BaseModule):
             name = CoreUtils.clean_user_id(dn)
             tmp_log = self.create_tagged_logger(comment, f"name={name}")
             tmp_log.debug(f"start dn={dn} label={sourceLabel} jediCheck={jediCheck}")
+            # store the DN without the proxy and trailing /CN=<digits> components: they are redundant, change with
+            # each proxy, and can make the DN longer than the DN column
+            if dn is not None:
+                dn = CoreUtils.get_bare_dn(dn, keep_digits=False)
             # set autocommit on
             self.conn.begin()
             # select
