@@ -195,7 +195,16 @@ class MetricsModule(BaseModule):
             ":modification_time": naive_utcnow(),
         }
         # this runs within the archiveJob or propagateResultToJEDI transaction
-        self.cur.execute(sql + comment, var_map)
+        try:
+            self.cur.execute(sql + comment, var_map)
+        except Exception as e:
+            # the pilot inserted its row after NOT EXISTS was evaluated but before this insert. Its row is the
+            # full one, so there is nothing to do. On Oracle only this statement is rolled back, not the caller's
+            # transaction
+            if self.is_unique_violation_exception(e):
+                tmp_logger.debug("skip since the pilot reported them concurrently")
+                return False
+            raise
         inserted: bool = self.cur.rowcount > 0
         tmp_logger.debug(f"backfilled pilot attributes: {attributes}" if inserted else "skip since the pilot already reported them")
         return inserted
