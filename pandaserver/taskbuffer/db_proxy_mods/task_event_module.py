@@ -13,8 +13,8 @@ from pandacommon.pandalogger.LogWrapper import LogWrapper
 from pandacommon.pandautils.PandaUtils import get_sql_IN_bind_variables, naive_utcnow
 
 from pandaserver.config import panda_config
-from pandaserver.srvcore import CoreUtils, srv_msg_utils
-from pandaserver.srvcore.task_command_log import TaskCommandKey
+from pandaserver.srvcore import CoreUtils, srv_msg_utils, task_command_log
+from pandaserver.srvcore.task_command_log import TaskCommandKey, TaskCommandOrigin
 from pandaserver.taskbuffer import (
     ErrorCode,
     EventServiceUtils,
@@ -3479,7 +3479,21 @@ class TaskEventModule(BaseModule):
         allowActiveTask: bool = False,
         decode: bool = True,
         command_key: TaskCommandKey | None = None,
+        command_origin: TaskCommandOrigin | None = None,
     ) -> tuple[Any, Any]:
+        """
+        Register a task with its parameters, or re-execute the finished task of the same name (incexec).
+
+        Of the arguments, only the ones for the task command log are described here.
+
+        Args:
+            command_key(dict or None): key of the rows of the API request running this, which a re-execution
+                marks as queued, or None
+            command_origin(dict or None): where the submission came from, when it is to be recorded in the
+                task command log here, i.e. from the submit endpoint: a row is written, in the transaction that
+                registers the task, as responded for a new task and as queued for a re-execution. None for a
+                submission not through the API, e.g. from Data Carousel or a workflow, which is not recorded
+        """
         comment = " /* JediDBProxy.insert_task_params_panda_db */"
         try:
             # get compact DN
@@ -3777,6 +3791,17 @@ class TaskEventModule(BaseModule):
                             # insert command
                             varMap = {":jediTaskID": jediTaskID, ":comm_cmd": "incexec", ":comm_owner": "DEFT", ":comm_parameters": json.dumps(newTaskParams)}
                             self.cur.execute(sqlIC + comment, varMap)
+                            if command_key is None and command_origin is not None:
+                                # the submission has no row yet: write it, to be queued right below
+                                command_key = self.write_task_command_rows(
+                                    [jediTaskID],
+                                    command_origin["command"],
+                                    varMap[":comm_parameters"],
+                                    compact_dn,
+                                    prodRole,
+                                    command_origin["client_addr"],
+                                    task_command_log.STATUS_RECEIVED,
+                                )
                             self.mark_task_command_queued(jediTaskID, command_key, varMap[":comm_cmd"])
                             tmp_log.info(f"{varMap[':comm_cmd']} jediTaskID={jediTaskID} with {str(newTaskParams)}")
                             retVal = (
@@ -3838,6 +3863,17 @@ class TaskEventModule(BaseModule):
                 else:
                     retVal = jediTaskID
                 tmp_log.debug(f"inserted new jediTaskID={jediTaskID}")
+                if command_origin is not None:
+                    # the submission is done when the task is registered, so the row is final as written
+                    self.write_task_command_rows(
+                        [jediTaskID],
+                        command_origin["command"],
+                        None,
+                        compact_dn,
+                        prodRole,
+                        command_origin["client_addr"],
+                        task_command_log.STATUS_RESPONDED,
+                    )
                 retFlag = True
             # commit
             if not self._commit():

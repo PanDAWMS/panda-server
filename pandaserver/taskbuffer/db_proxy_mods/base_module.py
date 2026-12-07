@@ -948,6 +948,64 @@ class BaseModule:
         self.cur.execute(sqlNS + comment, varMap)
         tmpLog.debug("done")
 
+    # write the rows of a task command to TASKS_COMMANDLOG
+    def write_task_command_rows(
+        self,
+        task_ids: list[int],
+        command: str,
+        parameters: str | None,
+        requester: str,
+        prod_role: bool,
+        client_addr: str | None,
+        status: str,
+    ) -> TaskCommandKey:
+        """
+        Write the rows of a task command to TASKS_COMMANDLOG, in the caller's transaction.
+
+        Raises on a database error, so that the caller can refuse the command, or roll back with it.
+
+        Args:
+            task_ids(list): jediTaskIDs the command targets. One row is written per task, all with the same COMMAND_ID
+            command(str): name of the API endpoint
+            parameters(str or None): arguments of the request other than the task ID, as JSON, or None
+            requester(str): user name of the requester
+            prod_role(bool): True if the requester has a production role
+            client_addr(str or None): address of the client that sent the command. The server host is the one this proxy runs on
+            status(str): the status the rows start in
+
+        Returns:
+            dict: the key of the rows, {"command_id": int, "command_time": datetime}
+        """
+        comment = " /* DBProxy.write_task_command_rows */"
+        tmp_log = self.create_tagged_logger(comment, f"command={command} jediTaskID={task_ids[0] if len(task_ids) == 1 else task_ids}")
+        now = self.get_db_utc_now()
+        self.cur.execute(f"SELECT {panda_config.schemaJEDI}.TASKS_COMMANDLOG_ID_SEQ.nextval FROM dual " + comment)
+        command_id = int(self.cur.fetchone()[0])
+        sql = (
+            f"INSERT INTO {panda_config.schemaJEDI}.TASKS_COMMANDLOG "
+            "(command_id,jediTaskID,command,parameters,requester,prod_role,client_addr,server_host,command_time,status,status_time) "
+            "VALUES (:command_id,:jediTaskID,:command,:parameters,:requester,:prod_role,:client_addr,:server_host,:command_time,:status,:status_time) "
+        )
+        var_maps = [
+            {
+                ":command_id": command_id,
+                ":jediTaskID": task_id,
+                ":command": command,
+                ":parameters": parameters,
+                ":requester": requester,
+                ":prod_role": 1 if prod_role else 0,
+                ":client_addr": client_addr,
+                ":server_host": self.myHostName,
+                ":command_time": now,
+                ":status": status,
+                ":status_time": now,
+            }
+            for task_id in task_ids
+        ]
+        self.cur.executemany(sql + comment, var_maps)
+        tmp_log.debug(f"inserted {len(var_maps)} rows as {status} with command_id={command_id}")
+        return {"command_id": command_id, "command_time": now}
+
     # mark in the task command log that a command was registered for JEDI in PRODSYS_COMM
     def mark_task_command_queued(self, jedi_task_id: int, command_key: TaskCommandKey | None, comm_cmd: str) -> None:
         """

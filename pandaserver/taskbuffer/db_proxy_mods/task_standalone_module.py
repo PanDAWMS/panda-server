@@ -5358,35 +5358,11 @@ class TaskStandaloneModule(BaseModule):
         tmp_log = self.create_tagged_logger(comment, f"command={command} jediTaskID={task_ids[0] if len(task_ids) == 1 else task_ids}")
         try:
             self.conn.begin()
-            now = self.get_db_utc_now()
-            self.cur.execute(f"SELECT {panda_config.schemaJEDI}.TASKS_COMMANDLOG_ID_SEQ.nextval FROM dual " + comment)
-            command_id = int(self.cur.fetchone()[0])
-            sql = (
-                f"INSERT INTO {panda_config.schemaJEDI}.TASKS_COMMANDLOG "
-                "(command_id,jediTaskID,command,parameters,requester,prod_role,client_addr,server_host,command_time,status,status_time) "
-                "VALUES (:command_id,:jediTaskID,:command,:parameters,:requester,:prod_role,:client_addr,:server_host,:command_time,:status,:status_time) "
-            )
-            var_maps = [
-                {
-                    ":command_id": command_id,
-                    ":jediTaskID": task_id,
-                    ":command": command,
-                    ":parameters": parameters,
-                    ":requester": requester,
-                    ":prod_role": 1 if prod_role else 0,
-                    ":client_addr": client_addr,
-                    ":server_host": self.myHostName,
-                    ":command_time": now,
-                    ":status": task_command_log.STATUS_RECEIVED,
-                    ":status_time": now,
-                }
-                for task_id in task_ids
-            ]
-            self.cur.executemany(sql + comment, var_maps)
+            command_key = self.write_task_command_rows(task_ids, command, parameters, requester, prod_role, client_addr, task_command_log.STATUS_RECEIVED)
             if not self._commit():
                 raise RuntimeError("Commit error")
-            tmp_log.debug(f"inserted {len(var_maps)} rows with command_id={command_id}")
-            return {"command_id": command_id, "command_time": now}
+            tmp_log.debug(f"inserted with command_id={command_key['command_id']}")
+            return command_key
         except Exception:
             self._rollback()
             self.dump_error_message(tmp_log)
