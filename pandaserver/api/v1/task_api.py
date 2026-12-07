@@ -1594,8 +1594,10 @@ def get_tasks_detailed_info_since(req: PandaRequest, since: str | None = None, f
 
     Args:
         req(PandaRequest): internally generated request object
-        since(str, optional): time in the format ``%Y-%m-%d %H:%M:%S``. When omitted, the
-            time-window cap is removed and matching tasks are returned regardless of age.
+        since(str, optional): UTC date and time, as ``YYYY-MM-DD HH:MM:SS`` (e.g.
+            ``2026-12-01 08:30:00``) or a date alone as ``YYYY-MM-DD`` (e.g. ``2026-12-01``,
+            read as midnight). Not a number of days. Any other value is rejected. When omitted,
+            the time-window cap is removed and matching tasks are returned regardless of age.
         filters(str, optional): JSON-encoded dict of {field: pattern} pairs.
             Plain values (no regex metacharacters) become SQL equality conditions.
             Regex patterns (containing ``|``, ``.``, ``*``, etc.) are matched with
@@ -1621,6 +1623,20 @@ def get_tasks_detailed_info_since(req: PandaRequest, since: str | None = None, f
         return any(c in s for c in REGEX_META)
 
     compact_dn = clean_user_id(get_dn(req)) or get_dn(req)
+
+    # validate since here, so a bad value gets a clear message instead of a generic failure;
+    # DBProxy expects "%Y-%m-%d %H:%M:%S", so a date alone is normalized to midnight
+    if since is not None:
+        for since_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                since = datetime.datetime.strptime(since, since_format).strftime("%Y-%m-%d %H:%M:%S")
+                break
+            except ValueError:
+                continue
+        else:
+            message = f"invalid since '{since}': expected 'YYYY-MM-DD HH:MM:SS' or 'YYYY-MM-DD' (UTC), not a number of days"
+            tmp_logger.error(f"dn:{compact_dn} {message}")
+            return generate_response(False, message=message)
 
     # userName is always the authenticated user; other filters come from the caller
     sql_criteria = {"userName": compact_dn}

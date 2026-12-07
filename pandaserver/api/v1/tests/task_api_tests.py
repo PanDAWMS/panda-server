@@ -712,6 +712,23 @@ class TestTaskAPI(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertFalse(output["success"])
 
+        # Date-only since: read as midnight, succeeds
+        data = {"since": one_week_ago.strftime("%Y-%m-%d")}
+        status, output = self.http_client.get(url, data)
+        print(output)
+        self.assertEqual(status, 0)
+        self.assertTrue(output["success"])
+        self.assertIsInstance(output["data"], list)
+
+        # Invalid since (e.g. a number of days) → success=False with a message naming the format
+        for bad_since in ["14", "2026-12-04T00:00:00", "yesterday"]:
+            data = {"since": bad_since}
+            status, output = self.http_client.get(url, data)
+            print(output)
+            self.assertEqual(status, 0)
+            self.assertFalse(output["success"])
+            self.assertIn("YYYY-MM-DD", output["message"])
+
         # No since: time-window cap removed, still succeeds and returns a list
         data = {}
         status, output = self.http_client.get(url, data)
