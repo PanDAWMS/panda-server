@@ -472,14 +472,11 @@ def hasZeroShare(site_spec: SiteSpec.SiteSpec, task_spec: JediTaskSpec, ignore_p
                     # eval to a local, since exec'ing into the module globals let concurrent
                     # checks for other sites and tasks overwrite the result
                     tmpStat = eval(f"{task_spec.currentPriority}{tmp_priority}")
-                    tmp_log.debug(
-                        f"Priority check for {site_spec.sitename}, {task_spec.currentPriority}): {task_spec.currentPriority}{tmp_priority} = {tmpStat}"
-                    )
                     if not tmpStat:
+                        tmp_log.debug(f" priority check for {site_spec.sitename}, task.currentPriority={task_spec.currentPriority}{tmp_priority} = {tmpStat}")
                         continue
-                except Exception:
-                    error_type, error_value = sys.exc_info()[:2]
-                    tmp_log.error(f"Priority check for {site_spec.sitename} failed with {error_type}:{error_value}")
+                except Exception as e:
+                    tmp_log.error(f" priority check for {site_spec.sitename} failed with {str(e)}")
 
             # check fair share value
             # if 0, we need to skip the site
@@ -733,15 +730,15 @@ def getUsersJobsStats(tbIF: JediTaskBufferInterface, vo: str | None, prod_source
     # initialize
     ret_val = False
     ret_map = {}
-    # DB cache keys
+    # DB cache keys; separate for each prodSourceLabel since only jobs with the label are counted
     dc_main_key = "AtlasSites"
-    dc_sub_key = "UsersJobsStats"
+    dc_sub_key = f"UsersJobsStats_{prod_source_label}"
     # arguments for process lock
     this_prodsourcelabel = prod_source_label
     this_pid = this_pid = f"{socket.getfqdn().split('.')[0]}-{os.getpid()}_{os.getpgrp()}-broker"
     this_component = "Cache.UsersJobsStats"
     # local cache key; a must if not using global variable
-    local_cache_key = "_main"
+    local_cache_key = dc_sub_key
     # timestamps
     current_time = naive_utcnow()
     # condition of query

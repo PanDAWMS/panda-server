@@ -4555,42 +4555,44 @@ class TaskStandaloneModule(BaseModule):
             varMap: dict[str, Any] = {}
             varMap[":prodSourceLabel"] = prod_source_label
             varMap[":pmerge"] = "pmerge"
+            # only queued and running jobs, so that users with jobs in other statuses are not counted
+            queued_statuses = ["defined", "assigned", "activated", "starting"]
+            status_var_names_str, status_var_map = get_sql_IN_bind_variables(queued_statuses + ["running"], prefix=":jobStatus_", value_as_suffix=True)
+            varMap.update(status_var_map)
             sqlJ = (
-                "SELECT COUNT(*),prodUserName,jobStatus,gshare,computingSite "
-                "FROM {0}.{1} "
-                "WHERE prodSourceLabel=:prodSourceLabel AND processingType<>:pmerge "
+                "SELECT COUNT(*),prodUserName,jobStatus,gshare,computingSite FROM %s "
+                f"WHERE prodSourceLabel=:prodSourceLabel AND processingType<>:pmerge AND jobStatus IN ({status_var_names_str}) "
                 "GROUP BY prodUserName,jobStatus,gshare,computingSite "
-            ).format(panda_config.schemaPANDA, "jobsActive4")
-            # exec
-            tmpLog.debug(sqlJ + comment + str(varMap))
-            self.cur.execute(sqlJ + comment, varMap)
-            # result
-            res = self.cur.fetchall()
-            if res is None:
-                tmpLog.debug(f"total {res} ")
-            else:
-                tmpLog.debug(f"total {len(res)} ")
-                # make map
-                for cnt, prodUserName, jobStatus, gshare, computingSite in res:
-                    # append to PerUser map
-                    jobsStatsPerUser.setdefault(computingSite, {})
-                    jobsStatsPerUser[computingSite].setdefault(gshare, {})
-                    jobsStatsPerUser[computingSite][gshare].setdefault(
-                        prodUserName, {"nDefined": 0, "nAssigned": 0, "nActivated": 0, "nStarting": 0, "nQueue": 0, "nRunning": 0}
-                    )
-                    jobsStatsPerUser[computingSite][gshare].setdefault(
-                        "_total", {"nDefined": 0, "nAssigned": 0, "nActivated": 0, "nStarting": 0, "nQueue": 0, "nRunning": 0}
-                    )
-                    # count # of running/done and activated
-                    if jobStatus in ["defined", "assigned", "activated", "starting"]:
-                        status_name = f"n{jobStatus.capitalize()}"
-                        jobsStatsPerUser[computingSite][gshare][prodUserName][status_name] += cnt
-                        jobsStatsPerUser[computingSite][gshare][prodUserName]["nQueue"] += cnt
-                        jobsStatsPerUser[computingSite][gshare]["_total"][status_name] += cnt
-                        jobsStatsPerUser[computingSite][gshare]["_total"]["nQueue"] += cnt
-                    elif jobStatus in ["running"]:
-                        jobsStatsPerUser[computingSite][gshare][prodUserName]["nRunning"] += cnt
-                        jobsStatsPerUser[computingSite][gshare]["_total"]["nRunning"] += cnt
+            )
+            # defined and assigned jobs are in jobsDefined4
+            res = []
+            for table in [f"{panda_config.schemaPANDA}.jobsDefined4", f"{panda_config.schemaPANDA}.jobsActive4"]:
+                sql_exe = (sqlJ + comment) % table
+                tmpLog.debug(sql_exe + str(varMap))
+                self.cur.execute(sql_exe, varMap)
+                res += self.cur.fetchall()
+            tmpLog.debug(f"total {len(res)} ")
+            # make map
+            for cnt, prodUserName, jobStatus, gshare, computingSite in res:
+                # append to PerUser map
+                jobsStatsPerUser.setdefault(computingSite, {})
+                jobsStatsPerUser[computingSite].setdefault(gshare, {})
+                jobsStatsPerUser[computingSite][gshare].setdefault(
+                    prodUserName, {"nDefined": 0, "nAssigned": 0, "nActivated": 0, "nStarting": 0, "nQueue": 0, "nRunning": 0}
+                )
+                jobsStatsPerUser[computingSite][gshare].setdefault(
+                    "_total", {"nDefined": 0, "nAssigned": 0, "nActivated": 0, "nStarting": 0, "nQueue": 0, "nRunning": 0}
+                )
+                # count # of running/done and activated
+                if jobStatus in queued_statuses:
+                    status_name = f"n{jobStatus.capitalize()}"
+                    jobsStatsPerUser[computingSite][gshare][prodUserName][status_name] += cnt
+                    jobsStatsPerUser[computingSite][gshare][prodUserName]["nQueue"] += cnt
+                    jobsStatsPerUser[computingSite][gshare]["_total"][status_name] += cnt
+                    jobsStatsPerUser[computingSite][gshare]["_total"]["nQueue"] += cnt
+                elif jobStatus in ["running"]:
+                    jobsStatsPerUser[computingSite][gshare][prodUserName]["nRunning"] += cnt
+                    jobsStatsPerUser[computingSite][gshare]["_total"]["nRunning"] += cnt
             # return
             tmpLog.debug("done")
             return jobsStatsPerUser

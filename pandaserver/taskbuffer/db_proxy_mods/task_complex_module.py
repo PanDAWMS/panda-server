@@ -239,7 +239,7 @@ class TaskComplexModule(BaseModule):
             f"inputPreStaging={inputPreStaging} order_by={order_by}"
         )
         # return value for failure
-        diagMap = {"errMsg": "", "nChunksForScout": nChunksForScout, "nActivatedPending": 0, "isRunningTask": False}
+        diagMap = {"errMsg": "", "nChunksUsedForScout": 0, "nActivatedPending": 0, "isRunningTask": False}
         # failedRet = False, 0, None, diagMap
         # harmlessRet = None, 0, None, diagMap
         failedRet = {"ret_val": False, "missingFileList": 0, "numUniqueLfn": None, "diagMap": diagMap}
@@ -910,6 +910,7 @@ class TaskComplexModule(BaseModule):
                         total_pending_files_to_activate = 0
                         total_pending_chunks = 0
                         num_pending_files_in_first_bunch = None
+                        num_pending_chunks_in_first_bunch = None
                         num_available_files_in_an_input = 0
                         if datasetSpec.isMaster() and taskSpec.respectSplitRule() and (useScout or isMutableDataset or datasetSpec.state == "mutable"):
                             tmpDatasetSpecMap: dict[Any, Any] = {}
@@ -1035,6 +1036,7 @@ class TaskComplexModule(BaseModule):
                                 # end of a single bunch creation
                                 if num_pending_files_in_first_bunch is None:
                                     num_pending_files_in_first_bunch = num_available_files_in_an_input
+                                    num_pending_chunks_in_first_bunch = total_pending_chunks
                                 if files_available_for_a_chunk:
                                     enough_pending_files_to_activate = True
                                 else:
@@ -1056,6 +1058,7 @@ class TaskComplexModule(BaseModule):
                             )
                         if num_pending_files_in_first_bunch is None:
                             num_pending_files_in_first_bunch = 0
+                            num_pending_chunks_in_first_bunch = 0
                         # activate pending
                         tmpLog.debug("activate pending")
                         toActivateFID = []
@@ -1153,6 +1156,8 @@ class TaskComplexModule(BaseModule):
                             varMap[":nFiles"] -= nPending - nActivatedPending
                         varMap[":nEvents"] = nEventsInsert + nEventsExist
                         varMap[":nFilesMissing"] = nLost
+                        # the number of scout chunks made with the split rule
+                        num_scout_chunks_with_sr = None
                         if datasetSpec.isMaster() and taskSpec.respectSplitRule() and useScout:
                             if set([taskStatus, taskSpec.oldStatus]) & set(["scouting", "ready", "assigning"]):
                                 varMap[":nFilesTobeUsed"] = nFilesToUseDS
@@ -1160,10 +1165,14 @@ class TaskComplexModule(BaseModule):
                                 if fake_mutable_for_skip_short_output:
                                     # use num_files_with_sl in the first bunch since numFilesWithSL is too big for scouts
                                     varMap[":nFilesTobeUsed"] = num_pending_files_in_first_bunch + nUsed
+                                    num_scout_chunks_with_sr = num_pending_chunks_in_first_bunch
                                 elif isMutableDataset:
                                     varMap[":nFilesTobeUsed"] = nReady + nUsed
+                                    # activated pending files are those in the chunks made with the split rule
+                                    num_scout_chunks_with_sr = total_pending_chunks if nActivatedPending > 0 else 0
                                 else:
                                     varMap[":nFilesTobeUsed"] = total_pending_files_to_activate + nUsed
+                                    num_scout_chunks_with_sr = total_pending_chunks
                         elif datasetSpec.isMaster() and useScout and (set([taskStatus, taskSpec.oldStatus]) & set(["scouting", "ready", "assigning"])):
                             varMap[":nFilesTobeUsed"] = nFilesToUseDS
                         elif (
@@ -1186,23 +1195,25 @@ class TaskComplexModule(BaseModule):
                         else:
                             varMap[":nFilesTobeUsed"] = nReady + nUsed
                         if useScout:
-                            if not isEventSplit:
+                            if num_scout_chunks_with_sr is not None:
+                                # a chunk made with the split rule can have multiple files even if nFilesPerJob is not specified
+                                num_used_chunks = num_scout_chunks_with_sr
+                            elif not isEventSplit:
                                 # file level splitting
                                 if nFilesPerJob in [None, 0]:
                                     # number of files per job is not specified
-                                    diagMap["nChunksForScout"] = nChunksForScout - varMap[":nFilesTobeUsed"]
+                                    num_used_chunks = varMap[":nFilesTobeUsed"]
                                 else:
                                     tmpQ, tmpR = divmod(varMap[":nFilesTobeUsed"], nFilesPerJob)
-                                    diagMap["nChunksForScout"] = nChunksForScout - tmpQ
-                                    if tmpR > 0:
-                                        diagMap["nChunksForScout"] -= 1
-                            else:
+                                    num_used_chunks = tmpQ + (1 if tmpR > 0 else 0)
+                            elif varMap[":nFilesTobeUsed"] > 0:
                                 # event level splitting
-                                if varMap[":nFilesTobeUsed"] > 0:
-                                    tmpQ, tmpR = divmod(nEventsToUseEventSplit, nEventsPerJob)
-                                    diagMap["nChunksForScout"] = nChunksForScout - tmpQ
-                                    if tmpR > 0:
-                                        diagMap["nChunksForScout"] -= 1
+                                tmpQ, tmpR = divmod(nEventsToUseEventSplit, nEventsPerJob)
+                                num_used_chunks = tmpQ + (1 if tmpR > 0 else 0)
+                            else:
+                                num_used_chunks = 0
+                            # cap by the allotted number since the estimate counting files as chunks can exceed it
+                            diagMap["nChunksUsedForScout"] = min(max(num_used_chunks, 0), nChunksForScout)
                         if missingFileList != [] or (isMutableDataset and nActivatedPending == 0 and nFilesUnprocessed in [0, None]):
                             if datasetSpec.isMaster() or masterStatus is None:
                                 # don't change status when some files are missing or no pending inputs are activated

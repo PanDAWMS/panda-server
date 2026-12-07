@@ -333,7 +333,8 @@ class AtlasAnalJobBroker(JobBrokerBase):
         # parameters about Analysis Stabilizer
         base_queue_length_per_pq = self.taskBufferIF.getConfigValue(ANALYSIS_COMPONENT, "BASE_QUEUE_LENGTH_PER_PQ", "jedi", taskSpec.vo)
         if base_queue_length_per_pq is None:
-            base_queue_length_per_pq = 100
+            # small enough not to let queues pile up at small sites, as the cap with gshare+resource_type did
+            base_queue_length_per_pq = 20
         base_expected_wait_hour_on_pq = self.taskBufferIF.getConfigValue(ANALYSIS_COMPONENT, "BASE_EXPECTED_WAIT_HOUR_ON_PQ", "jedi", taskSpec.vo)
         if base_expected_wait_hour_on_pq is None:
             base_expected_wait_hour_on_pq = 8
@@ -571,9 +572,10 @@ class AtlasAnalJobBroker(JobBrokerBase):
         #     excluded by any other check, e.g. offline, excluded by the user, or not satisfying memory,
         #     walltime, or architecture requirements
         # (b) only when wait_for_sites_to_recover is False, when all candidates in the 1st loop have only
-        #     temporary problems, i.e. they are in problematic_sites_dict since e.g. all of them are capped
-        #     with gshare+resource_type, nRunning=0 with queued jobs, too many failures, or the user queues
-        #     too much. Otherwise the task waits for those candidates to recover until the check timeout.
+        #     temporary problems, i.e. they are in problematic_sites_dict since e.g. all of them have queued
+        #     jobs but nRunning=0 with gshare+resource_type, nRunning=0 with queued jobs, too many failures,
+        #     or the user queues too much. Otherwise the task waits for those candidates to recover until the
+        #     check timeout.
         #     The overload check is an exception: when all candidates are overloaded and have the input data
         #     only as VP replicas, the 1st loop moves on to the 2nd loop for any task
         scan_site_list_loops = [(copy.copy(scanSiteList), True)]
@@ -1615,15 +1617,14 @@ class AtlasAnalJobBroker(JobBrokerBase):
                     retVal = retTmpError
                     continue
             ######################################
-            # cap with resource type
+            # check for sites running no jobs with resource type
             if not sitePreAssigned and not inputChunk.isMerging:
                 # count jobs per resource type
                 tmpRet, tmpStatMap = self.taskBufferIF.getJobStatisticsByResourceTypeSite(workQueue)
                 newScanSiteList = []
                 oldScanSiteList = copy.copy(scanSiteList)
                 msg_map = {}
-                capped_reasons = {}
-                RT_Cap = 2
+                no_run_reasons = {}
                 for tmpSiteName in self.get_unified_sites(scanSiteList):
                     tmpSiteSpec = self.siteMapper.getSite(tmpSiteName)
                     tmpUnifiedName = tmpSiteSpec.get_unified_name()
@@ -1634,29 +1635,31 @@ class AtlasAnalJobBroker(JobBrokerBase):
                         tmpRTqueue += tmpSiteStatMap.get("assigned", 0)
                         tmpRTqueue += tmpSiteStatMap.get("activated", 0)
                         tmpRTqueue += tmpSiteStatMap.get("starting", 0)
-                        if tmpRTqueue > max(20, tmpRTrunning * RT_Cap):
-                            capped_reason = (
-                                f"nQueue > max(20, nRun*cap) with gshare={taskSpec.gshare} resource_type={taskSpec.resource_type}: "
-                                f"{tmpRTqueue} > max(20, {tmpRTrunning}*{RT_Cap})"
+                        # skip only sites running no jobs with the resource type. The queue length is not capped here
+                        # since jobs queued by one user would block other users. Users queuing too much are throttled
+                        # by the Analysis Stabilizer instead
+                        if tmpRTrunning == 0 and tmpRTqueue > 20:
+                            no_run_reason = (
+                                f"nQueue > 20 and nRunning=0 with gshare={taskSpec.gshare} resource_type={taskSpec.resource_type}: nQueue={tmpRTqueue}"
                             )
-                            capped_reasons[tmpSiteName] = capped_reason
-                            msg_map[tmpSiteName] = f"  skip site={tmpSiteName} since {capped_reason} criteria=-cap_rt"
+                            no_run_reasons[tmpSiteName] = no_run_reason
+                            msg_map[tmpSiteName] = f"  skip site={tmpSiteName} since {no_run_reason} criteria=-cap_rt"
                             continue
                     newScanSiteList.append(tmpSiteName)
                 if newScanSiteList:
                     scanSiteList = self.get_pseudo_sites(newScanSiteList, scanSiteList)
-                    self.add_summary_message(oldScanSiteList, scanSiteList, "cap with gshare+resource_type check", tmpLog, msg_map)
+                    self.add_summary_message(oldScanSiteList, scanSiteList, "nRunning=0 with gshare+resource_type check", tmpLog, msg_map)
                 else:
-                    # all candidates are capped. The cap is a temporary problem, so they are kept as problematic sites,
-                    # which are skipped in the final check. The check for temporary problems at the loop end decides
-                    # whether to move on to the 2nd loop without waiting for them to recover
-                    for tmpSiteName, capped_reason in capped_reasons.items():
+                    # all candidates run no jobs with the resource type. This is a temporary problem, so they are kept as
+                    # problematic sites, which are skipped in the final check. The check for temporary problems at the loop
+                    # end decides whether to move on to the 2nd loop without waiting for them to recover
+                    for tmpSiteName, no_run_reason in no_run_reasons.items():
                         problematic_sites_dict.setdefault(tmpSiteName, set())
-                        problematic_sites_dict[tmpSiteName].add(capped_reason)
-                    n_capped = len(capped_reasons)
-                    tmpLog.info(f"all candidates ({n_capped}) are capped with gshare+resource_type; keep them as candidates with temporary problems")
+                        problematic_sites_dict[tmpSiteName].add(no_run_reason)
+                    n_no_run = len(no_run_reasons)
+                    tmpLog.info(f"all candidates ({n_no_run}) have nRunning=0 with gshare+resource_type; keep them as candidates with temporary problems")
                     self.summaryList.append(
-                        f"{n_capped:>5} -> {n_capped:>3} candidates, {0:>3}% cut : cap with gshare+resource_type check (all {n_capped} kept with temporary problems)"
+                        f"{n_no_run:>5} -> {n_no_run:>3} candidates, {0:>3}% cut : nRunning=0 with gshare+resource_type check (all {n_no_run} kept with temporary problems)"
                     )
             ######################################
             # selection for un-overloaded sites
@@ -1784,7 +1787,8 @@ class AtlasAnalJobBroker(JobBrokerBase):
                     else:
                         nQ_pq_user = user_jobs_stats_map["nQueue"]
                         nR_pq_user = user_jobs_stats_map["nRunning"]
-                        nUsers_pq = len(jobsStatsPerUser[tmpSiteName][taskSpec.gshare])
+                        # not counting _total
+                        nUsers_pq = len([u for u in jobsStatsPerUser[tmpSiteName][taskSpec.gshare] if u != "_total"])
                         try:
                             nR_pq = jobsStatsPerUser[tmpSiteName][taskSpec.gshare]["_total"]["nRunning"]
                         except KeyError:
@@ -2155,7 +2159,8 @@ class AtlasAnalJobBroker(JobBrokerBase):
                         nQ_pq_user = user_jobs_stats_map["nQueue"]
                         nR_pq_user = user_jobs_stats_map["nRunning"]
                     try:
-                        nUsers_pq = len(jobsStatsPerUser[site][taskSpec.gshare])
+                        # not counting _total
+                        nUsers_pq = len([u for u in jobsStatsPerUser[site][taskSpec.gshare] if u != "_total"])
                     except KeyError:
                         nUsers_pq = 1
                     try:
