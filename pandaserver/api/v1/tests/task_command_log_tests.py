@@ -343,11 +343,13 @@ class TestRegisteringForJedi(unittest.TestCase):
 class TestTakenByJedi(unittest.TestCase):
     def run_exec(self, command: str, task_status: str) -> Any:
         def answer(sql: str, binds: dict[str, Any]) -> tuple[list[tuple[Any, ...]], int]:
-            if sql.startswith("SELECT comm_task,comm_cmd,comm_comment"):
+            # matched without blanks, which the SQL is laid out with in more than one way
+            squeezed = sql.replace(" ", "")
+            if squeezed.startswith("SELECTcomm_task,comm_cmd,comm_comment"):
                 return [(TASK_ID, command, f"{command} by someone")], 1
-            if sql.startswith("SELECT comm_cmd FROM"):
+            if squeezed.startswith("SELECTcomm_cmdFROM"):
                 return [(command,)], 1
-            if sql.startswith("SELECT status,oldStatus,wallTimeUnit,splitRule"):
+            if squeezed.startswith("SELECTstatus,oldStatus,wallTimeUnit,splitRule"):
                 return [(task_status, None, None, "")], 1
             if sql.startswith("UPDATE"):
                 return [], 1
