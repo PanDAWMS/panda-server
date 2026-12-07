@@ -395,6 +395,9 @@ class Response:
         # on-site merging
         if job.is_on_site_merging():
             self.data["onSiteMerging"] = "True"
+        # flags propagated from task parameters as they are
+        for pilot_key in job.get_pilot_pass_through_flags():
+            self.data[pilot_key] = "True"
 
     # set proxy key
     def setProxyKey(self, proxyKey: dict[str, str]) -> None:
