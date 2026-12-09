@@ -408,10 +408,6 @@ class Response:
             else:
                 self.data[name] = ""
 
-    # set secret key for panda proxy
-    def setPandaProxySecretKey(self, secretKey: str) -> None:
-        self.data["pandaProxySecretKey"] = secretKey
-
     # get ddm endpoint
     def getDdmEndpoint(self, siteSpec: SiteSpec | None, spaceToken: str, mode: str, prodSourceLabel: str, job_label: str) -> str:
         if siteSpec is None or mode not in ["input", "output"]:

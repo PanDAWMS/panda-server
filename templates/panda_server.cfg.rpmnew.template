@@ -224,20 +224,6 @@ setupper_plugins = local:dataservice.SetupperDummyPlugin:SetupperDummyPlugin
 closer_plugins = atlas:dataservice.CloserAtlasPlugin:CloserAtlasPlugin
 
 
-
-##########################
-#
-# Panda Proxy
-#
-
-# URL
-pandaProxy_URLSSL = https://aipanda084.cern.ch:25128/proxy/panda
-
-# CA cert
-pandaProxy_ca_certs = /etc/pki/tls/certs/CERN-bundle.pem
-
-
-
 ##########################
 #
 # Database parameters for EventIndex
