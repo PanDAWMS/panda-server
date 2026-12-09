@@ -248,36 +248,14 @@ class AtlasAnalJobBroker(JobBrokerBase):
             else:
                 totalJobStat = self.taskBufferIF.countJobsPerTarget_JEDI(taskSpec.origUserName, True)
             self.set_task_common("totalJobStat", totalJobStat)
-        # check total to cap
+        # check total to the limits of the user or working group
         if totalJobStat and not inputChunk.isMerging:
-            if taskSpec.workingGroup:
-                gdp_token_jobs = "CAP_RUNNING_GROUP_JOBS"
-                gdp_token_cores = "CAP_RUNNING_GROUP_CORES"
-            else:
-                gdp_token_jobs = "CAP_RUNNING_USER_JOBS"
-                gdp_token_cores = "CAP_RUNNING_USER_CORES"
-            maxNumRunJobs = self.taskBufferIF.getConfigValue("prio_mgr", gdp_token_jobs)
-            maxNumRunCores = self.taskBufferIF.getConfigValue("prio_mgr", gdp_token_cores)
-            maxFactor = 2
-
-            if maxNumRunJobs:
-                if totalJobStat["nRunJobs"] > maxNumRunJobs:
-                    tmpLog.error(f"throttle to generate jobs due to too many running jobs {totalJobStat['nRunJobs']} > {gdp_token_jobs}")
-                    taskSpec.setErrDiag(tmpLog.uploadLog(taskSpec.jediTaskID))
-                    return retWaiting
-                elif totalJobStat["nQueuedJobs"] > maxFactor * maxNumRunJobs:
-                    tmpLog.error(f"throttle to generate jobs due to too many queued jobs {totalJobStat['nQueuedJobs']} > {maxFactor}x{gdp_token_jobs}")
-                    taskSpec.setErrDiag(tmpLog.uploadLog(taskSpec.jediTaskID))
-                    return retWaiting
-            if maxNumRunCores:
-                if totalJobStat["nRunCores"] > maxNumRunCores:
-                    tmpLog.error(f"throttle to generate jobs due to too many running cores {totalJobStat['nRunCores']} > {gdp_token_cores}")
-                    taskSpec.setErrDiag(tmpLog.uploadLog(taskSpec.jediTaskID))
-                    return retWaiting
-                elif totalJobStat["nQueuedCores"] > maxFactor * maxNumRunCores:
-                    tmpLog.error(f"throttle to generate jobs due to too many queued cores {totalJobStat['nQueuedCores']} > {maxFactor}x{gdp_token_cores}")
-                    taskSpec.setErrDiag(tmpLog.uploadLog(taskSpec.jediTaskID))
-                    return retWaiting
+            user_job_limits = AtlasBrokerUtils.get_user_job_limits(self.taskBufferIF, not taskSpec.workingGroup)
+            limit_reason = AtlasBrokerUtils.check_user_job_limits(totalJobStat, user_job_limits)
+            if limit_reason is not None:
+                tmpLog.error(f"throttle to generate jobs due to {limit_reason}")
+                taskSpec.setErrDiag(tmpLog.uploadLog(taskSpec.jediTaskID))
+                return retWaiting
 
         # get gshare usage
         ret_val, gshare_usage_dict = AtlasBrokerUtils.getGShareUsage(tbIF=self.taskBufferIF, gshare=taskSpec.gshare)

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from pandacommon.pandalogger.PandaLogger import PandaLogger
 
+from pandajedi.jedibrokerage import AtlasBrokerUtils
 from pandajedi.jedicore import Interaction
 from pandajedi.jedicore.MsgWrapper import MsgWrapper
 from pandaserver.dataservice.activator import Activator
@@ -195,84 +196,21 @@ class AtlasAnalWatchDog(TypicalWatchDogBase):
                         tmpLog.debug(f"action=release_{transferType} jediTaskID={taskID} for user={userName}")
                         self.taskBufferIF.release_task_on_hold(taskID, "throttled")
 
-            # throttle users with too many running/queued jobs
-            queue_factor = 2
+            # throttle users and working groups with too many running/queued jobs
             throttle_threshold = 0.95
             release_threshold = 0.85
-            gdp_token_group_jobs = "CAP_RUNNING_GROUP_JOBS"
-            gdp_token_group_cores = "CAP_RUNNING_GROUP_CORES"
-            max_num_run_group_jobs = self.taskBufferIF.getConfigValue("prio_mgr", gdp_token_group_jobs)
-            max_num_run_group_cores = self.taskBufferIF.getConfigValue("prio_mgr", gdp_token_group_cores)
-            gdp_token_user_jobs = "CAP_RUNNING_USER_JOBS"
-            gdp_token_user_cores = "CAP_RUNNING_USER_CORES"
-            max_num_run_user_jobs = self.taskBufferIF.getConfigValue("prio_mgr", gdp_token_user_jobs)
-            max_num_run_user_cores = self.taskBufferIF.getConfigValue("prio_mgr", gdp_token_user_cores)
+            user_job_limits_map = {is_user: AtlasBrokerUtils.get_user_job_limits(self.taskBufferIF, is_user) for is_user in (True, False)}
             # get job count per uid
             job_count_per_uid = self.taskBufferIF.count_jobs_per_uid_JEDI(self.vo, self.prodSourceLabel)
             users_to_keep_throttled = set()
             for uid, count_dict in job_count_per_uid.items():
-                to_throttle = True
-                to_release = True
-                msg = None
-                if count_dict["is_user"]:
-                    # user
-                    if max_num_run_user_jobs:
-                        if count_dict["nRunJobs"] > max_num_run_user_jobs * throttle_threshold:
-                            msg = f"""throttle due to too many running jobs {count_dict["nRunJobs"]} > {gdp_token_user_jobs}x{throttle_threshold} type=jobs"""
-                        elif count_dict["nQueuedJobs"] > max_num_run_user_jobs * queue_factor * throttle_threshold:
-                            msg = f"""throttle due to too many queued jobs {count_dict["nQueuedJobs"]} > {gdp_token_user_jobs}x{throttle_threshold}x{queue_factor} type=jobs"""
-                    if msg is None and max_num_run_user_cores:
-                        if count_dict["nRunCores"] > max_num_run_user_cores:
-                            msg = (
-                                f"""throttle due to too many running cores {count_dict["nRunCores"]} > {gdp_token_user_cores}x{throttle_threshold} type=jobs"""
-                            )
-                        elif count_dict["nQueuedCores"] > max_num_run_user_cores * queue_factor * throttle_threshold:
-                            msg = f"""throttle due to too many queued cores {count_dict["nQueuedCores"]} > {gdp_token_user_cores}x{throttle_threshold}x{queue_factor} type=jobs"""
-                    if msg is None:
-                        to_throttle = False
-                    # check if can be released
-                    if max_num_run_user_jobs:
-                        if (
-                            count_dict["nRunJobs"] > max_num_run_user_jobs * release_threshold
-                            or count_dict["nQueuedJobs"] > max_num_run_user_jobs * queue_factor * release_threshold
-                        ):
-                            to_release = False
-                    if max_num_run_user_cores:
-                        if (
-                            count_dict["nRunCores"] > max_num_run_user_cores * release_threshold
-                            or count_dict["nQueuedCores"] > max_num_run_user_cores * queue_factor * release_threshold
-                        ):
-                            to_release = False
-                else:
-                    # group
-                    if max_num_run_group_jobs:
-                        if count_dict["nRunJobs"] > max_num_run_group_jobs:
-                            msg = f"""throttle due to too many running jobs {count_dict["nRunJobs"]} > {gdp_token_group_jobs}x{throttle_threshold} type=jobs"""
-                        elif count_dict["nQueuedJobs"] > max_num_run_group_jobs * queue_factor * throttle_threshold:
-                            msg = f"""throttle due to too many queued jobs {count_dict["nQueuedJobs"]} > {gdp_token_group_jobs}x{throttle_threshold}x{queue_factor} type=jobs"""
-                    if msg is None and max_num_run_group_cores:
-                        if count_dict["nRunCores"] > max_num_run_group_cores:
-                            msg = (
-                                f"""throttle due to too many running cores {count_dict["nRunCores"]} > {gdp_token_group_cores}x{throttle_threshold} type=jobs"""
-                            )
-                        elif count_dict["nQueuedCores"] > max_num_run_group_cores * queue_factor * throttle_threshold:
-                            msg = f"""throttle due to too many queued cores {count_dict["nQueuedCores"]} > {gdp_token_group_cores}x{throttle_threshold}x{queue_factor} type=jobs"""
-                    if msg is None:
-                        to_throttle = False
-                    # check if can be released
-                    if max_num_run_group_jobs:
-                        if (
-                            count_dict["nRunJobs"] > max_num_run_group_jobs * release_threshold
-                            or count_dict["nQueuedJobs"] > max_num_run_group_jobs * queue_factor * release_threshold
-                        ):
-                            to_release = False
-                    if max_num_run_group_cores:
-                        if (
-                            count_dict["nRunCores"] > max_num_run_group_cores * release_threshold
-                            or count_dict["nQueuedCores"] > max_num_run_group_cores * queue_factor * release_threshold
-                        ):
-                            to_release = False
+                user_job_limits = user_job_limits_map[bool(count_dict["is_user"])]
+                limit_reason = AtlasBrokerUtils.check_user_job_limits(count_dict, user_job_limits, throttle_threshold)
+                to_throttle = limit_reason is not None
+                to_release = AtlasBrokerUtils.check_user_job_limits(count_dict, user_job_limits, release_threshold) is None
                 if to_throttle:
+                    # type=jobs lets getThrottledUsersTasks_JEDI pick the tasks up for release
+                    msg = f"throttle due to {limit_reason} type=jobs"
                     tmpLog.debug(f"uid={uid} {msg}")
                     throttled_tasks = self.taskBufferIF.throttle_tasks_with_uid(self.vo, self.prodSourceLabel, thrInterval, msg, uid, count_dict["is_user"])
                     tmpLog.debug(f"throttled tasks: {throttled_tasks}")
