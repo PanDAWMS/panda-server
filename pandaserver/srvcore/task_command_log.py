@@ -19,6 +19,13 @@ The status of a row says where the command is:
 
 Each writer moves a row only from the status it expects, so the writes may land in any
 order, e.g. JEDI may take a command before the API has recorded its response.
+
+The submit endpoint names no task: the task it acts on is known only in the DBProxy, which
+creates the task or finds the finished one of the same name to re-execute. So request_validation
+does not record it. The endpoint passes a TaskCommandOrigin instead, and the DBProxy writes the
+row in the transaction that registers the task: as responded for a new task, and as queued for a
+re-execution (incexec) it registers for JEDI, from where the row goes on as above. A submit
+refused before that, e.g. for a task of the same name still running, has no row.
 """
 
 import datetime
@@ -39,6 +46,13 @@ class TaskCommandKey(TypedDict):
 
     command_id: int
     command_time: datetime.datetime
+
+
+class TaskCommandOrigin(TypedDict):
+    """Where a task command the DBProxy records itself came from: the API endpoint and the client that sent it."""
+
+    command: str
+    client_addr: str | None
 
 
 # the key of the rows for the task command the current API request is running, or None

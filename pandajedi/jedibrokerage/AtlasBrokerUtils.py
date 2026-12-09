@@ -6,7 +6,8 @@ import socket
 import sys
 import time
 import traceback
-from collections.abc import Collection
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from pandacommon.pandautils.PandaUtils import naive_utcnow
@@ -808,6 +809,74 @@ def getUsersJobsStats(tbIF: JediTaskBufferInterface, vo: str | None, prod_source
                 break
 
     return ret_val, ret_map
+
+
+# the queued jobs or cores of a user or working group may reach this factor times their running cap,
+# and this factor times their own running ones
+USER_QUEUE_FACTOR = 2
+# floor of the queued allowance of a user or working group when BASE_QUEUED_* is not set
+DEFAULT_BASE_QUEUED_JOBS = 1000
+DEFAULT_BASE_QUEUED_CORES = 8000
+
+
+@dataclass(frozen=True)
+class UserJobLimit:
+    """Limits on the jobs or the cores of a user or working group"""
+
+    # "jobs" or "cores"
+    kind: str
+    # config key and value of the cap on running ones; no cap when the value is None or 0
+    cap_key: str
+    cap: int | None
+    # config key and value of the floor of the queued allowance
+    base_key: str
+    base: int
+
+
+def get_user_job_limits(tbIF: JediTaskBufferInterface, is_user: bool) -> tuple[UserJobLimit, ...]:
+    """
+    Read the limits on the jobs and the cores of a user or working group from the prio_mgr config
+
+    :param tbIF: task buffer interface
+    :param is_user: True for a user, False for a working group
+    :return: the limits on the jobs and then on the cores
+    """
+    target = "USER" if is_user else "GROUP"
+    limits = []
+    for kind, default_base in (("jobs", DEFAULT_BASE_QUEUED_JOBS), ("cores", DEFAULT_BASE_QUEUED_CORES)):
+        cap_key = f"CAP_RUNNING_{target}_{kind.upper()}"
+        base_key = f"BASE_QUEUED_{target}_{kind.upper()}"
+        cap = tbIF.getConfigValue("prio_mgr", cap_key)
+        base = tbIF.getConfigValue("prio_mgr", base_key)
+        if base is None:
+            base = default_base
+        limits.append(UserJobLimit(kind=kind, cap_key=cap_key, cap=cap, base_key=base_key, base=base))
+    return tuple(limits)
+
+
+def check_user_job_limits(stat: Mapping[str, Any], limits: Iterable[UserJobLimit], threshold: float = 1.0) -> str | None:
+    """
+    Check the running and queued jobs and cores of a user or working group against their limits
+
+    :param stat: nRunJobs, nQueuedJobs, nRunCores and nQueuedCores of the user or working group
+    :param limits: the limits from get_user_job_limits
+    :param threshold: fraction of the limits to check against
+    :return: why the limits are exceeded, or None if they are not
+    """
+    factor = USER_QUEUE_FACTOR
+    threshold_str = "" if threshold == 1.0 else f"x{threshold}"
+    for limit in limits:
+        n_run = stat[f"nRun{limit.kind.capitalize()}"]
+        n_queued = stat[f"nQueued{limit.kind.capitalize()}"]
+        if limit.cap:
+            if n_run > limit.cap * threshold:
+                return f"too many running {limit.kind} {n_run} > {limit.cap_key}={limit.cap}{threshold_str}"
+            if n_queued > limit.cap * factor * threshold:
+                return f"too many queued {limit.kind} {n_queued} > {limit.cap_key}={limit.cap}x{factor}{threshold_str}"
+        # queue no more than the factor times the running ones, with a floor for those ramping up
+        if n_queued > max(limit.base, factor * n_run) * threshold:
+            return f"too many queued {limit.kind} {n_queued} > max({limit.base_key}={limit.base}, {factor}x{n_run} running {limit.kind}){threshold_str}"
+    return None
 
 
 # get gshare usage

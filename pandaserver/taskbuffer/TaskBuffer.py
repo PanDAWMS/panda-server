@@ -18,6 +18,7 @@ from pandaserver.config import panda_config
 from pandaserver.dataservice.closer import Closer
 from pandaserver.dataservice.setupper import Setupper
 from pandaserver.srvcore import CoreUtils, task_command_log
+from pandaserver.srvcore.task_command_log import TaskCommandOrigin
 from pandaserver.taskbuffer import ErrorCode, EventServiceUtils, JobUtils, OraDBProxy, ProcessGroups
 from pandaserver.taskbuffer.DatasetSpec import DatasetSpec
 from pandaserver.taskbuffer.db_proxy_mods.base_module import get_db_error_code
@@ -1181,6 +1182,7 @@ class TaskBuffer(_DBProxyAPI):
         properErrorCode: bool = False,
         allowActiveTask: bool = False,
         decode: bool = True,
+        command_origin: TaskCommandOrigin | None = None,
     ) -> tuple[Any, Any]:
         # query an SQL return Status
         with self.proxyPool.get() as proxy:
@@ -1198,6 +1200,7 @@ class TaskBuffer(_DBProxyAPI):
                     allowActiveTask,
                     decode,
                     command_key=task_command_log.current_task_command.get(),
+                    command_origin=command_origin,
                 )
             elif tmpStatus == 1:
                 ret = False, "Failed to update DN in PandaDB"

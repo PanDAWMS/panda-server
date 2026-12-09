@@ -104,15 +104,13 @@ class MsgWrapper:
 
         return message
 
-    # send message to logger
+    # send message to logger. msgType is no longer used, since panda-common dropped the
+    # HTTP route and its Type parameter, but it stays because callers pass msgLevel
+    # positionally after it
     def sendMsg(self, message: str, msgType: str, msgLevel: str = "info", escapeChar: bool = False) -> None:
         try:
             # get logger
             tmpPandaLogger = PandaLogger()
-            # lock HTTP handler
-            tmpPandaLogger.lock()
-            tmpPandaLogger.setParams({"Type": msgType})
-            # get logger
             tmpLogger = tmpPandaLogger.getHttpLogger(jedi_config.master.loggername)
             # escape special characters
             if escapeChar:
@@ -128,7 +126,5 @@ class MsgWrapper:
                 tmpLogger.info(message)
             else:
                 tmpLogger.debug(message)
-            # release HTTP handler
-            tmpPandaLogger.release()
         except Exception:
             pass

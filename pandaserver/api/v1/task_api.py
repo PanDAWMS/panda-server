@@ -13,6 +13,7 @@ from pandaserver.api.v1.common import (
     MESSAGE_TASK_ID,
     extract_production_working_groups,
     generate_response,
+    get_client_address,
     get_dn,
     get_email_address,
     get_fqan,
@@ -1064,6 +1065,10 @@ def get_command_history(req: PandaRequest, task_id: int) -> dict[str, Any]:
                 or {"exception": str}; None while received
               - response_time: when the server responded, in UTC
               A task without rows got no command through these endpoints
+              A submit (command "submit") has a row only when it registered the task or re-executed it: the row is
+              written with the task, as responded with parameters None for a new task, and as queued with the task
+              parameters passed on to the re-execution (incexec) in parameters otherwise. Its response and
+              response_time are None. A submit refused, e.g. for a task of the same name still running, has no row
             - as_of: database time in UTC taken before the rows were read. Every command received by then is in rows
             - retained_from: time from which the table holds every row, or None when it cannot be told. Old partitions are dropped,
               so a task without rows before this time may still have got commands then
@@ -1821,7 +1826,18 @@ def submit(req: PandaRequest, task_parameters: Dict[str, Any], parent_tid: int |
     fqans = get_fqan(req)
 
     tmp_log.debug(f"user={user} is_production_role={is_production_role} FQAN:{str(fqans)} parent_tid={parent_tid}")
-    ret = global_task_buffer.insertTaskParamsPanda(task_parameters, user, is_production_role, fqans, properErrorCode=True, parent_tid=parent_tid, decode=False)
+    # the task is known only once it is registered, so the DB proxy records the submission in the
+    # task command log rather than request_validation
+    ret = global_task_buffer.insertTaskParamsPanda(
+        task_parameters,
+        user,
+        is_production_role,
+        fqans,
+        properErrorCode=True,
+        parent_tid=parent_tid,
+        decode=False,
+        command_origin={"command": "submit", "client_addr": get_client_address(req)},
+    )
 
     code, message = ret
     success = code in (0, 3)

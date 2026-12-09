@@ -1,6 +1,7 @@
 # Description: Unit tests for the task command log, TASKS_COMMANDLOG: recording the commands around
-# the task API endpoints, the encoders, and the SQL the DB proxy issues when a command is registered
-# for JEDI or taken by it. No database is used; the TaskBuffer and the cursor are fakes
+# the task API endpoints, the encoders, the SQL the DB proxy issues when a command is registered
+# for JEDI or taken by it, and the rows it writes itself for submit. No database is used; the
+# TaskBuffer and the cursor are fakes
 import datetime
 import inspect
 import json
@@ -26,6 +27,9 @@ from pandaserver.srvcore import task_command_log
 from pandaserver.srvcore.CoreUtils import clean_user_id
 from pandaserver.taskbuffer.db_proxy_mods.task_complex_module import TaskComplexModule
 from pandaserver.taskbuffer.db_proxy_mods.task_event_module import TaskEventModule
+from pandaserver.taskbuffer.db_proxy_mods.task_standalone_module import (
+    TaskStandaloneModule,
+)
 
 if TYPE_CHECKING:
     from pandaserver.taskbuffer.TaskBuffer import TaskBuffer
@@ -36,6 +40,8 @@ NOW = datetime.datetime(2026, 11, 17, 12, 0, 0)
 KEY: task_command_log.TaskCommandKey = {"command_id": 42, "command_time": NOW}
 DN = "/DC=ch/DC=cern/OU=Organic Units/OU=Users/CN=someone/CN=123456/CN=Some One"
 TASK_ID = 1234
+NEW_TASK_ID = 5678
+COMMAND_ID = 77
 
 
 class FakeRequest:
@@ -202,7 +208,8 @@ class TestTaskApiCoverage(unittest.TestCase):
         self.assertIn(task_api.__name__, common._command_logging_modules)
 
     def test_only_submit_takes_no_task(self) -> None:
-        # every POST endpoint of the task API is recorded, except those that do not name the task they act on
+        # every POST endpoint of the task API is recorded, except those that do not name the task they act on.
+        # submit is recorded by the DB proxy instead, where its task is known (TestSubmitRecordedByDb)
         post_endpoints = []
         for name, func in inspect.getmembers(task_api, inspect.isfunction):
             if func.__module__ != task_api.__name__ or not hasattr(func, "__wrapped__"):
@@ -249,11 +256,24 @@ class FakeCursor:
         self.executed.append((sql, dict(binds or {})))
         self.rows, self.rowcount = self.answer(sql, binds or {})
 
+    def executemany(self, sql: str, binds_list: list[dict[str, Any]]) -> None:
+        # recorded as one statement per row
+        for binds in binds_list:
+            self.execute(sql, binds)
+        self.rowcount = len(binds_list)
+
     def fetchone(self) -> tuple[Any, ...] | None:
         return self.rows[0] if self.rows else None
 
     def fetchall(self) -> list[tuple[Any, ...]]:
         return list(self.rows)
+
+    def var(self, var_type: Any) -> str:
+        # the output variable of RETURNING ... INTO, which getvalue reads back
+        return "out_var"
+
+    def getvalue(self, out_var: Any) -> list[int]:
+        return [NEW_TASK_ID]
 
     def __iter__(self) -> Any:
         return iter(self.rows)
@@ -271,7 +291,8 @@ def make_proxy(module_class: type, answer: Answer) -> Any:
 
 
 def command_log_writes(proxy: Any) -> list[tuple[str, dict[str, Any]]]:
-    return [(sql, binds) for sql, binds in proxy.cur.executed if "TASKS_COMMANDLOG" in sql]
+    # the INSERTs and UPDATEs of TASKS_COMMANDLOG, not the SELECT of its ID sequence
+    return [(sql, binds) for sql, binds in proxy.cur.executed if "TASKS_COMMANDLOG" in sql and not sql.startswith("SELECT")]
 
 
 class TestRegisteringForJedi(unittest.TestCase):
@@ -343,11 +364,13 @@ class TestRegisteringForJedi(unittest.TestCase):
 class TestTakenByJedi(unittest.TestCase):
     def run_exec(self, command: str, task_status: str) -> Any:
         def answer(sql: str, binds: dict[str, Any]) -> tuple[list[tuple[Any, ...]], int]:
-            if sql.startswith("SELECT comm_task,comm_cmd,comm_comment"):
+            # matched without blanks, which the SQL is laid out with in more than one way
+            squeezed = sql.replace(" ", "")
+            if squeezed.startswith("SELECTcomm_task,comm_cmd,comm_comment"):
                 return [(TASK_ID, command, f"{command} by someone")], 1
-            if sql.startswith("SELECT comm_cmd FROM"):
+            if squeezed.startswith("SELECTcomm_cmdFROM"):
                 return [(command,)], 1
-            if sql.startswith("SELECT status,oldStatus,wallTimeUnit,splitRule"):
+            if squeezed.startswith("SELECTstatus,oldStatus,wallTimeUnit,splitRule"):
                 return [(task_status, None, None, "")], 1
             if sql.startswith("UPDATE"):
                 return [], 1
@@ -376,6 +399,153 @@ class TestTakenByJedi(unittest.TestCase):
         self.assertEqual(writes[0][1][":reason"], "task in running")
         comm_updates = [binds for sql, binds in proxy.cur.executed if sql.startswith("UPDATE") and "PRODSYS_COMM" in sql]
         self.assertEqual(comm_updates[0][":comm_cmd"], "retry failed")
+
+
+class TestInsertTaskCommand(unittest.TestCase):
+    def test_rows_are_received_and_committed(self) -> None:
+        def answer(sql: str, binds: dict[str, Any]) -> tuple[list[tuple[Any, ...]], int]:
+            if "TASKS_COMMANDLOG_ID_SEQ" in sql:
+                return [(COMMAND_ID,)], 1
+            return [], 1
+
+        proxy = make_proxy(TaskStandaloneModule, answer)
+        key = proxy.insert_task_command([TASK_ID, TASK_ID + 1], "kill", "{}", "Some One", True, "192.0.2.10")
+        self.assertEqual(key, {"command_id": COMMAND_ID, "command_time": NOW})
+        writes = command_log_writes(proxy)
+        self.assertEqual([binds[":jediTaskID"] for _, binds in writes], [TASK_ID, TASK_ID + 1])
+        self.assertEqual({binds[":status"] for _, binds in writes}, {"received"})
+        self.assertEqual(writes[0][1][":prod_role"], 1)
+        proxy.conn.commit.assert_called_once()
+
+    def test_none_when_the_rows_cannot_be_written(self) -> None:
+        def answer(sql: str, binds: dict[str, Any]) -> tuple[list[tuple[Any, ...]], int]:
+            raise RuntimeError("ORA-00942: table or view does not exist")
+
+        proxy = make_proxy(TaskStandaloneModule, answer)
+        proxy._rollback = mock.Mock()
+        proxy.dump_error_message = mock.Mock()
+        self.assertIsNone(proxy.insert_task_command([TASK_ID], "kill", "{}", "Some One", False, None))
+        proxy.conn.commit.assert_not_called()
+        proxy._rollback.assert_called_once()
+
+
+class TestSubmitRecordedByDb(unittest.TestCase):
+    ORIGIN: task_command_log.TaskCommandOrigin = {"command": "submit", "client_addr": "client.example.org"}
+
+    def submit(
+        self,
+        old_task_status: str | None,
+        command_origin: task_command_log.TaskCommandOrigin | None = ORIGIN,
+        command_key: task_command_log.TaskCommandKey | None = None,
+        fail_command_log: bool = False,
+    ) -> tuple[Any, Any]:
+        # an analysis task submitted without the production role. With old_task_status, its name is
+        # unique and the task of the same name is in that status; without, it is a new task
+        def answer(sql: str, binds: dict[str, Any]) -> tuple[list[tuple[Any, ...]], int]:
+            if fail_command_log and "TASKS_COMMANDLOG" in sql:
+                raise RuntimeError("ORA-00942: table or view does not exist")
+            if sql.startswith("SELECT jediTaskID, status FROM"):
+                return ([(TASK_ID, old_task_status)], 1) if old_task_status else ([], 0)
+            if "TASKS_COMMANDLOG_ID_SEQ" in sql:
+                return [(COMMAND_ID,)], 1
+            return [], 1
+
+        task_params: dict[str, Any] = {"vo": "atlas", "prodSourceLabel": "user", "taskName": "user.someone.test/", "cliParams": "run.sh", "nFiles": 10}
+        if old_task_status:
+            task_params["uniqueTaskName"] = True
+        proxy = make_proxy(TaskEventModule, answer)
+        proxy.getConfigValue = mock.Mock(return_value=None)
+        proxy._rollback = mock.Mock()
+        proxy.dump_error_message = mock.Mock()
+        ret = proxy.insert_task_params_panda_db(
+            task_params, DN, False, [], None, properErrorCode=True, decode=False, command_key=command_key, command_origin=command_origin
+        )
+        return proxy, ret
+
+    def test_new_task_is_responded_with_the_task(self) -> None:
+        proxy, ret = self.submit(None)
+        self.assertEqual(ret, (0, f"succeeded. new jediTaskID={NEW_TASK_ID}"))
+        writes = command_log_writes(proxy)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(
+            writes[0][1],
+            {
+                ":command_id": COMMAND_ID,
+                ":jediTaskID": NEW_TASK_ID,
+                ":command": "submit",
+                ":parameters": None,
+                ":requester": clean_user_id(DN),
+                ":prod_role": 0,
+                ":client_addr": "client.example.org",
+                ":server_host": proxy.myHostName,
+                ":command_time": NOW,
+                ":status": "responded",
+                ":status_time": NOW,
+            },
+        )
+        # written after the task, in its transaction
+        inserts = [sql for sql, _ in proxy.cur.executed if sql.startswith("INSERT")]
+        self.assertIn(".T_TASK ", inserts[-2])
+        self.assertIn(".TASKS_COMMANDLOG ", inserts[-1])
+        proxy.conn.commit.assert_called_once()
+
+    def test_new_task_not_through_the_api_has_no_row(self) -> None:
+        proxy, ret = self.submit(None, command_origin=None)
+        self.assertEqual(ret[0], 0)
+        self.assertEqual(command_log_writes(proxy), [])
+
+    def test_reexecution_is_queued(self) -> None:
+        proxy, ret = self.submit("finished")
+        self.assertEqual(ret[0], 3)
+        comm_parameters = next(binds[":comm_parameters"] for sql, binds in proxy.cur.executed if "PRODSYS_COMM" in sql and sql.startswith("INSERT"))
+        self.assertEqual(json.loads(comm_parameters), {"cliParams": "run.sh", "nFiles": 10})
+        writes = command_log_writes(proxy)
+        self.assertEqual(len(writes), 3)
+        inserted, superseded, queued = writes
+        self.assertTrue(inserted[0].startswith("INSERT"))
+        self.assertEqual(inserted[1][":jediTaskID"], TASK_ID)
+        self.assertEqual(inserted[1][":command"], "submit")
+        self.assertEqual(inserted[1][":parameters"], comm_parameters)
+        self.assertEqual(inserted[1][":status"], "received")
+        self.assertEqual(superseded[1][":reason"], "superseded by incexec")
+        self.assertEqual(superseded[1][":command_id"], COMMAND_ID)
+        self.assertEqual(
+            queued[1],
+            {":command_id": COMMAND_ID, ":jediTaskID": TASK_ID, ":command_time": NOW, ":new_status": "queued", ":old_status": "received", ":now": NOW},
+        )
+        proxy.conn.commit.assert_called_once()
+
+    def test_reexecution_by_retry_queues_its_own_row(self) -> None:
+        proxy, ret = self.submit("finished", command_origin=None, command_key=KEY)
+        self.assertEqual(ret[0], 3)
+        writes = command_log_writes(proxy)
+        self.assertEqual([sql.split()[0] for sql, _ in writes], ["UPDATE", "UPDATE"])
+        self.assertEqual(writes[1][1][":command_id"], KEY["command_id"])
+
+    def test_refused_submit_has_no_row(self) -> None:
+        proxy, ret = self.submit("running")
+        self.assertEqual(ret[0], 2)
+        self.assertEqual(command_log_writes(proxy), [])
+
+    def test_task_is_not_registered_when_the_row_cannot_be_written(self) -> None:
+        for old_task_status in (None, "finished"):
+            with self.subTest(old_task_status=old_task_status):
+                proxy, ret = self.submit(old_task_status, fail_command_log=True)
+                self.assertEqual(ret, (4, "failed to register task"))
+                proxy.conn.commit.assert_not_called()
+                proxy._rollback.assert_called_once()
+
+    def test_submit_endpoint_passes_the_origin(self) -> None:
+        task_buffer = mock.Mock()
+        task_buffer.insertTaskParamsPanda.return_value = (0, f"succeeded. new jediTaskID={NEW_TASK_ID}")
+        with (
+            mock.patch.object(task_api, "global_task_buffer", task_buffer),
+            mock.patch.object(task_api, "has_production_role", return_value=False),
+            mock.patch.object(task_api, "get_fqan", return_value=[]),
+        ):
+            response = inspect.unwrap(task_api.submit)(FakeRequest(remote_host="client.example.org"), {"taskName": "user.someone.test/"})
+        self.assertEqual(response["data"], NEW_TASK_ID)
+        self.assertEqual(task_buffer.insertTaskParamsPanda.call_args.kwargs["command_origin"], {"command": "submit", "client_addr": "client.example.org"})
 
 
 if __name__ == "__main__":
