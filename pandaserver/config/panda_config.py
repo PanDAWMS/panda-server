@@ -68,8 +68,6 @@ keyDir: str
 logdir: str
 mq_configFile: str
 pandaEmailNotification: str
-pandaProxy_URLSSL: str
-pandaProxy_ca_certs: str
 pilot_secrets: str
 proxy_cache_roles: str
 pserveralias: str
