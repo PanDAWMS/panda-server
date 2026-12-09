@@ -233,9 +233,24 @@ class ContentsFeederThread(WorkerThread):
             setFrozenTime = True
             master_offset = None
             master_is_open = False
-            # the DDM plugin for the task's VO, None when the configuration has none for it
-            ddmIF = None if taskBroken else self.ddmIF.getInterface(taskSpec.vo, taskSpec.cloud)
-            if ddmIF is None and not taskBroken:
+            # brokerage holdup by the workflow: a step with no input waits for its data-bound
+            # siblings to be placed, so that it can follow them; it is released by the workflow
+            # manager watchdog, or let go here once it has been through the regular pending cycle.
+            # Decided before any dataset is fed: a held task must keep its datasets in defined,
+            # since a defined task whose datasets are all ready is never picked up by the feeder
+            # again once the hold is lifted
+            if not taskOnHold and not taskBroken and taskSpec.is_workflow_brokerage_holdup():
+                wait_minutes = getattr(getattr(jedi_config, "watchdog", None), "waitForPending", 60)
+                if workflow_affinity.brokerage_holdup_expired(taskSpec.creationDate, naive_utcnow(), wait_minutes):
+                    self.expire_brokerage_holdup(taskSpec, tmpLog)
+                else:
+                    taskOnHold = True
+                    taskSpec.setErrDiag(f"held until the data-bound steps of workflow {taskSpec.get_workflow_id()} are brokered")
+                    tmpLog.info("task to hold up brokerage by workflow")
+            # the DDM plugin for the task's VO, None when the configuration has none for it,
+            # and not looked up for a held task, which feeds no dataset in this pass
+            ddmIF = None if taskBroken or taskOnHold else self.ddmIF.getInterface(taskSpec.vo, taskSpec.cloud)
+            if ddmIF is None and not taskBroken and not taskOnHold:
                 # not a fault of the task, so the same answer the metadata and file lookups
                 # below give for a DDM problem that may yet clear: hold it, and say what was
                 # missing instead of raising AttributeError from somewhere inside the loop
@@ -722,17 +737,6 @@ class ContentsFeederThread(WorkerThread):
                 # hold up by the workflow
                 taskOnHold = True
                 tmpLog.debug("task to hold up by workflow")
-            # brokerage holdup by the workflow: a step with no input waits for its data-bound
-            # siblings to be placed, so that it can follow them; it is released by the workflow
-            # manager watchdog, or let go here once it has been through the regular pending cycle
-            if not taskOnHold and not taskBroken and taskSpec.is_workflow_brokerage_holdup():
-                wait_minutes = getattr(getattr(jedi_config, "watchdog", None), "waitForPending", 60)
-                if workflow_affinity.brokerage_holdup_expired(taskSpec.creationDate, naive_utcnow(), wait_minutes):
-                    self.expire_brokerage_holdup(taskSpec, tmpLog)
-                else:
-                    taskOnHold = True
-                    taskSpec.setErrDiag(f"held until the data-bound steps of workflow {taskSpec.get_workflow_id()} are brokered")
-                    tmpLog.info("task to hold up brokerage by workflow")
             # no master input
             if not taskOnHold and not taskBroken and allUpdated and nFilesMaster == 0 and checkedMaster:
                 tmpErrStr = "primary input dataset is empty or all files are excluded "
