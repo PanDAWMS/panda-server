@@ -7,7 +7,11 @@ from pandacommon.pandalogger.PandaLogger import PandaLogger
 
 from pandaserver.dataservice.DataServiceUtils import select_scope
 from pandaserver.srvcore.exceptions import UnknownSiteError
-from pandaserver.taskbuffer.DdmSpec import DOWNTIME_STATUSES
+from pandaserver.taskbuffer.DdmSpec import (
+    ACTIVITY_READ_LAN,
+    ACTIVITY_READ_WAN,
+    DOWNTIME_STATUSES,
+)
 from pandaserver.taskbuffer.NucleusSpec import NucleusSpec
 from pandaserver.taskbuffer.ResourceSpec import ResourceSpec
 from pandaserver.taskbuffer.SiteSpec import SiteSpec
@@ -373,7 +377,7 @@ class SiteMapper:
         Returns:
             bool: True if the endpoint is readable, False otherwise
         """
-        endpoints_with_read_wan_status = self.endpoint_detailed_status_summary.get("read_wan", {})
+        endpoints_with_read_wan_status = self.endpoint_detailed_status_summary.get(ACTIVITY_READ_WAN, {})
         bad_endpoints = [ep for status in DOWNTIME_STATUSES for ep in endpoints_with_read_wan_status.get(status, [])]
         return endpoint_name not in bad_endpoints
 
@@ -384,7 +388,7 @@ class SiteMapper:
         Returns:
             bool: True if the endpoint is readable, False otherwise
         """
-        endpoints_with_read_lan_status = self.endpoint_detailed_status_summary.get("read_lan", {})
+        endpoints_with_read_lan_status = self.endpoint_detailed_status_summary.get(ACTIVITY_READ_LAN, {})
         bad_endpoints = [ep for status in DOWNTIME_STATUSES for ep in endpoints_with_read_lan_status.get(status, [])]
         return endpoint_name not in bad_endpoints
 

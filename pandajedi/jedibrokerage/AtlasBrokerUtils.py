@@ -22,7 +22,12 @@ from pandaserver.dataservice import DataServiceUtils
 from pandaserver.dataservice.DataServiceUtils import select_scope
 from pandaserver.srvcore.hardware_matching import match_gpu_spec
 from pandaserver.taskbuffer import JobUtils, ProcessGroups, SiteSpec
-from pandaserver.taskbuffer.DdmSpec import DOWNTIME_STATUSES
+from pandaserver.taskbuffer.DdmSpec import (
+    ACTIVITY_READ_WAN,
+    ACTIVITY_WRITE_LAN,
+    get_downtime_status,
+    get_read_activity,
+)
 from pandaserver.taskbuffer.JediDatasetSpec import JediDatasetSpec
 from pandaserver.taskbuffer.JediTaskSpec import JediTaskSpec
 from pandaserver.taskbuffer.NucleusSpec import NucleusSpec
@@ -239,12 +244,12 @@ def get_sites_with_data(
     for tmp_site_name in site_list:
         if not site_mapper.checkSite(tmp_site_name):
             continue
-        # get associated DDM endpoints
+        # get associated DDM endpoints that jobs at the site can read now
         tmp_site_spec = site_mapper.getSite(tmp_site_name)
         scope_input, scope_output = select_scope(tmp_site_spec, JobUtils.ANALY_PS, JobUtils.ANALY_PS)
         input_endpoints: Collection[str]
         try:
-            input_endpoints = tmp_site_spec.ddm_endpoints_input[scope_input].all.keys()
+            input_endpoints = tmp_site_spec.get_readable_input_endpoints(scope_input)
         except Exception:
             input_endpoints = {}
         # loop over all associated endpoints
@@ -586,10 +591,26 @@ def getSiteInputStorageEndpointMap(
         if scope_input not in tmp_site_spec.ddm_endpoints_input:
             continue
 
-        # add the schedconfig.ddm endpoints
-        ret_map[site_name] = list(tmp_site_spec.ddm_endpoints_input[scope_input].all.keys())
+        # add the endpoints that jobs at the site can read now
+        ret_map[site_name] = tmp_site_spec.get_readable_input_endpoints(scope_input)
 
     return ret_map
+
+
+def get_input_endpoints_unreadable_everywhere(site_endpoints: Iterable[tuple[Collection[str], Collection[str]]]) -> set[str]:
+    """
+    Get the input endpoints that no site can read now
+
+    :param site_endpoints: per site, all its input endpoints and the readable ones among them (SiteSpec.get_readable_input_endpoints)
+
+    :return: the endpoints that are input endpoints of some site but readable at none
+    """
+    all_endpoints: set[str] = set()
+    readable_endpoints: set[str] = set()
+    for tmp_all_endpoints, tmp_readable_endpoints in site_endpoints:
+        all_endpoints.update(tmp_all_endpoints)
+        readable_endpoints.update(tmp_readable_endpoints)
+    return all_endpoints - readable_endpoints
 
 
 # get to-running rate of sites from various resources
@@ -1372,7 +1393,8 @@ def check_endpoints_with_blacklist(
     """
     tmp_msg = None
     receive_input_over_wan = False
-    read_input_over_lan = False
+    needs_input_transfer = False
+    read_input = False
     write_output_over_lan = False
     send_output_over_wan = False
     tmp_site_name = site_spec.sitename
@@ -1380,47 +1402,53 @@ def check_endpoints_with_blacklist(
         for tmp_input_endpoint in site_spec.ddm_endpoints_input[scope_input].all.values():
             if storage_type and tmp_input_endpoint["type"] != storage_type:
                 continue
-            tmp_read_input_over_lan = tmp_input_endpoint["detailed_status"].get("read_lan")
-            tmp_receive_input_over_wan = tmp_input_endpoint["detailed_status"].get("write_wan")
-            # can read input from local
-            if tmp_read_input_over_lan not in DOWNTIME_STATUSES:
-                read_input_over_lan = True
-            # can receive input from remote to local
+            tmp_detailed_status = tmp_input_endpoint["detailed_status"]
+            # can read input, over LAN or WAN depending on where the endpoint is
+            if get_downtime_status(tmp_detailed_status, get_read_activity(tmp_input_endpoint)) is None:
+                read_input = True
+            # input may have to be transferred to the site
             if tmp_site_name not in sites_in_nucleus or (
                 complete_replica_locations and tmp_input_endpoint["ddm_endpoint_name"] not in complete_replica_locations
             ):
                 # satellite sites
-                if tmp_receive_input_over_wan not in DOWNTIME_STATUSES:
-                    receive_input_over_wan = True
+                needs_input_transfer = True
             else:
                 # NA for nucleus sites when input datasets are already available
                 receive_input_over_wan = True
                 remote_source_available = True
+        # can receive input from remote at the endpoint that setupper sends it to
+        if needs_input_transfer and not receive_input_over_wan and site_spec.get_input_transfer_destination(scope_input) is not None:
+            receive_input_over_wan = True
     if scope_output in site_spec.ddm_endpoints_output:
         for tmp_output_endpoint in site_spec.ddm_endpoints_output[scope_output].all.values():
             if storage_type and tmp_output_endpoint["type"] != storage_type:
                 continue
-            tmp_write_output_over_lan = tmp_output_endpoint["detailed_status"].get("write_lan")
-            tmp_send_output_over_wan = tmp_output_endpoint["detailed_status"].get("read_wan")
+            tmp_detailed_status = tmp_output_endpoint["detailed_status"]
             # can write output to local
-            if tmp_write_output_over_lan not in DOWNTIME_STATUSES:
+            if get_downtime_status(tmp_detailed_status, ACTIVITY_WRITE_LAN) is None:
                 write_output_over_lan = True
             # can send output from local to remote
             if tmp_site_name not in sites_in_nucleus:
                 # satellite sites
-                if tmp_send_output_over_wan not in DOWNTIME_STATUSES:
+                if get_downtime_status(tmp_detailed_status, ACTIVITY_READ_WAN) is None:
                     send_output_over_wan = True
             else:
                 # NA for nucleus sites
                 send_output_over_wan = True
                 remote_source_available = True
     # take the status for logging
-    if not read_input_over_lan:
-        tmp_msg = f"  skip site={tmp_site_name} since input endpoints cannot read over LAN, read_lan is not ON criteria=-read_lan_blacklist"
+    if not read_input:
+        tmp_msg = (
+            f"  skip site={tmp_site_name} since input endpoints cannot be read, read_lan of local ones or read_wan of remote ones is not ON "
+            "criteria=-read_lan_blacklist"
+        )
     elif not write_output_over_lan:
         tmp_msg = f"  skip site={tmp_site_name} since output endpoints cannot write over LAN, write_lan is not ON criteria=-write_lan_blacklist"
     elif not receive_input_over_wan:
-        tmp_msg = f"  skip site={tmp_site_name} since input endpoints cannot receive files over WAN, write_wan is not ON criteria=-write_wan_blacklist"
+        tmp_msg = (
+            f"  skip site={tmp_site_name} since no input endpoint can receive files over WAN and serve them, "
+            "neither the default read endpoint nor another of its type is readable with write_wan ON criteria=-write_wan_blacklist"
+        )
     elif not send_output_over_wan:
         tmp_msg = f"  skip site={tmp_site_name} since output endpoints cannot send out files over WAN, read_wan is not ON criteria=-read_wan_blacklist"
     elif not remote_source_available:

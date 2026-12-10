@@ -60,28 +60,26 @@ class AtlasTaskWithholderWatchDog(WatchDogBase):
             allSiteList.append(siteName)
         self.allSiteList = allSiteList
 
-    # get map of site to list of RSEs and blacklisted RSEs
+    # get map of site to list of RSEs, and the input RSEs that no site can read now
     def get_site_rse_map_and_blacklisted_rse_set(self, prod_source_label: str) -> tuple[dict[str, list[str]], set[str]]:
         site_rse_map = {}
-        blacklisted_rse_set = set()
+        site_endpoints = []
         for tmpPseudoSiteName in self.allSiteList:
             tmpSiteSpec = self.siteMapper.getSite(tmpPseudoSiteName)
             tmpSiteName = tmpSiteSpec.get_unified_name()
             scope_input, scope_output = DataServiceUtils.select_scope(tmpSiteSpec, prod_source_label, prod_source_label)
             try:
                 tmp_ddm_spec = tmpSiteSpec.ddm_endpoints_input[scope_input]
-                endpoint_name = tmpSiteSpec.ddm_input[scope_input]
                 endpoint_token_map = tmp_ddm_spec.getTokenMap("input")
-                tmp_endpoint = tmp_ddm_spec.getEndPoint(endpoint_name)
+                readable_endpoints = tmpSiteSpec.get_readable_input_endpoints(scope_input)
             except KeyError:
                 continue
             else:
                 # fill site rse map
                 site_rse_map[tmpSiteName] = list(endpoint_token_map.values())
-                # blacklisted rse. A None name is never a key of the map, so tmp_endpoint is None
-                # for it anyway; the test tells the checker the set only receives real names
-                if endpoint_name is not None and tmp_endpoint is not None and tmp_endpoint["blacklisted"] == "Y":
-                    blacklisted_rse_set.add(endpoint_name)
+                site_endpoints.append((tmp_ddm_spec.getAllEndPoints(), readable_endpoints))
+        # an input RSE that some site can read keeps its data usable
+        blacklisted_rse_set = AtlasBrokerUtils.get_input_endpoints_unreadable_everywhere(site_endpoints)
         # return
         return site_rse_map, blacklisted_rse_set
 

@@ -169,11 +169,12 @@ class AtlasQueueFillerWatchDog(WatchDogBase):
             scope_input, scope_output = DataServiceUtils.select_scope(tmpSiteSpec, prod_source_label, prod_source_label)
             try:
                 endpoint_token_map = tmpSiteSpec.ddm_endpoints_input[scope_input].all
+                readable_endpoints = set(tmpSiteSpec.get_readable_input_endpoints(scope_input))
             except KeyError:
                 continue
             else:
-                # fill
-                site_rse_map[tmpSiteName] = [k for k, v in endpoint_token_map.items() if v.get("order_read") is not None]
+                # fill with the endpoints that jobs at the site can read now
+                site_rse_map[tmpSiteName] = [k for k, v in endpoint_token_map.items() if v.get("order_read") is not None and k in readable_endpoints]
         # return
         return site_rse_map
 
