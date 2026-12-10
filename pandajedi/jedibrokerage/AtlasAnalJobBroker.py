@@ -1313,7 +1313,7 @@ class AtlasAnalJobBroker(JobBrokerBase):
                     tmpSiteSpec, scope_input, scope_output, sites_in_nucleus, remote_source_available
                 )
                 if blacklist_msg is not None:
-                    msg_map[tmpSiteName] = f"  skip site={tmpSiteName} since {tmpSiteSpec.ddm_output[scope_output]} is blacklisted in DDM criteria=-blacklist"
+                    msg_map[tmpSiteName] = blacklist_msg
                     continue
                 # local quota
                 if tmpSiteSpec.ddm_output[scope_output] in endpoints_over_local_quota:
