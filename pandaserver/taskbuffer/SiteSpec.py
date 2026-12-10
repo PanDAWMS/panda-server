@@ -341,6 +341,22 @@ class SiteSpec(object):
         """
         return self.ddm_endpoints_input[scope].get_readable_endpoints()
 
+    def get_input_transfer_destination(self, scope: str) -> str | None:
+        """
+        Get the input endpoint of a scope to transfer input to, for jobs at this queue.
+
+        Setupper sends dispatch and prestaging data there and brokerage checks that there is
+        one, instead of using ddm_input, which is the default read endpoint as configured.
+
+        Args:
+            scope (str): The input scope, e.g. from DataServiceUtils.select_scope.
+        Returns:
+            str or None: The endpoint, see DdmSpec.get_transfer_destination.
+        Raises:
+            KeyError: The scope has no input endpoints, as ddm_endpoints_input[scope] would.
+        """
+        return self.ddm_endpoints_input[scope].get_transfer_destination()
+
     # check if use VP
     def use_vp(self, scope: str) -> bool:
         # use default scope if missing

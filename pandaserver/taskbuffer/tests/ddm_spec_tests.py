@@ -99,5 +99,75 @@ class TestSiteSpecReadableInputEndpoints(unittest.TestCase):
             site_spec.get_readable_input_endpoints("analysis")
 
 
+def make_destination_spec(*endpoints: dict[str, Any], default_read: str | None = "IN0") -> DdmSpec:
+    """Endpoints with a type and an order_read; the default read endpoint is read_lan/0"""
+    ddm_spec = make_ddm_spec(*endpoints)
+    ddm_spec.default_read = default_read
+    return ddm_spec
+
+
+def endpoint_at(order: int, name: str, endpoint_type: str = "DATADISK", **kwargs: Any) -> dict[str, Any]:
+    status = {key: value for key, value in kwargs.items() if key not in ("is_local", "is_tape")}
+    endpoint = make_endpoint(name, is_local=kwargs.get("is_local", "Y"), is_tape=kwargs.get("is_tape", "N"), **status)
+    endpoint["type"] = endpoint_type
+    endpoint["order_read"] = order
+    return endpoint
+
+
+class TestGetTransferDestination(unittest.TestCase):
+    def test_default_read(self) -> None:
+        ddm_spec = make_destination_spec(endpoint_at(1, "IN0"), endpoint_at(2, "IN1"))
+        self.assertEqual(ddm_spec.get_transfer_destination(), "IN0")
+
+    def test_default_read_not_readable(self) -> None:
+        ddm_spec = make_destination_spec(endpoint_at(1, "IN0", read_lan="OFF"), endpoint_at(2, "IN1"))
+        self.assertEqual(ddm_spec.get_transfer_destination(), "IN1")
+
+    def test_default_read_cannot_receive(self) -> None:
+        ddm_spec = make_destination_spec(endpoint_at(1, "IN0", write_wan="TEST"), endpoint_at(2, "IN1"))
+        self.assertEqual(ddm_spec.get_transfer_destination(), "IN1")
+
+    def test_default_read_with_read_wan_off(self) -> None:
+        # a local endpoint is read over LAN, so read_wan does not matter
+        ddm_spec = make_destination_spec(endpoint_at(1, "IN0", read_wan="OFF"), endpoint_at(2, "IN1"))
+        self.assertEqual(ddm_spec.get_transfer_destination(), "IN0")
+
+    def test_other_type_and_tape_are_skipped(self) -> None:
+        ddm_spec = make_destination_spec(
+            endpoint_at(1, "IN0", read_lan="OFF"),
+            endpoint_at(2, "SCRATCH", "SCRATCHDISK"),
+            endpoint_at(3, "TAPE", is_tape="Y"),
+            endpoint_at(4, "IN3"),
+        )
+        self.assertEqual(ddm_spec.get_transfer_destination(), "IN3")
+
+    def test_remote_judged_by_read_wan(self) -> None:
+        ddm_spec = make_destination_spec(
+            endpoint_at(1, "IN0", read_lan="OFF"),
+            endpoint_at(2, "REMOTE_DOWN", is_local="N", read_lan="ON", read_wan="OFF"),
+            endpoint_at(3, "REMOTE_UP", is_local="N", read_lan="OFF", read_wan="ON"),
+        )
+        self.assertEqual(ddm_spec.get_transfer_destination(), "REMOTE_UP")
+
+    def test_read_order_not_insertion_order(self) -> None:
+        ddm_spec = make_destination_spec(endpoint_at(3, "LATE"), endpoint_at(1, "IN0", read_lan="OFF"), endpoint_at(2, "EARLY"))
+        self.assertEqual(ddm_spec.get_transfer_destination(), "EARLY")
+
+    def test_none_can_serve(self) -> None:
+        ddm_spec = make_destination_spec(endpoint_at(1, "IN0", read_lan="OFF"), endpoint_at(2, "IN1", write_wan="OFF"))
+        self.assertIsNone(ddm_spec.get_transfer_destination())
+
+    def test_no_default_read(self) -> None:
+        ddm_spec = make_destination_spec(endpoint_at(1, "IN0"), default_read=None)
+        self.assertIsNone(ddm_spec.get_transfer_destination())
+
+    def test_site_spec(self) -> None:
+        site_spec = SiteSpec()
+        site_spec.ddm_endpoints_input = {"default": make_destination_spec(endpoint_at(1, "IN0", read_lan="TEST"), endpoint_at(2, "IN1"))}
+        self.assertEqual(site_spec.get_input_transfer_destination("default"), "IN1")
+        with self.assertRaises(KeyError):
+            site_spec.get_input_transfer_destination("analysis")
+
+
 if __name__ == "__main__":
     unittest.main()

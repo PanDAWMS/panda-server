@@ -127,6 +127,35 @@ class DdmSpec(object):
                 readable.append(name)
         return readable
 
+    def get_transfer_destination(self) -> str | None:
+        """
+        Get the endpoint to transfer input to, e.g. for dispatch or prestaging.
+
+        This is the default read endpoint (read_lan/0) as long as it can receive files and jobs
+        can read them there. Otherwise it is the next endpoint in the read order that can,
+        among those of the same type as the default read endpoint. Tape endpoints are never
+        chosen.
+
+        Returns:
+            str or None: The endpoint, or None when there is no default read endpoint or no
+                endpoint can serve.
+        """
+        default_endpoint = self.getEndPoint(self.default_read)
+        if default_endpoint is None:
+            return None
+        default_type = default_endpoint.get("type")
+        candidates = sorted(self.all.items(), key=lambda item: (item[1].get("order_read") is None, item[1].get("order_read") or 0))
+        for name, endpoint in candidates:
+            if endpoint.get("type") != default_type or endpoint.get("is_tape") == "Y":
+                continue
+            detailed_status = endpoint.get("detailed_status")
+            if get_downtime_status(detailed_status, get_read_activity(endpoint)) is not None:
+                continue
+            if get_downtime_status(detailed_status, ACTIVITY_WRITE_WAN) is not None:
+                continue
+            return name
+        return None
+
     def getAllEndPoints(self) -> list[str]:
         """
         Get all DDM endpoints. This method returns a list of all DDM endpoints.

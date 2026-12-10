@@ -1298,9 +1298,11 @@ class AtlasAnalJobBroker(JobBrokerBase):
                     if scope_input not in tmpSiteSpec.ddm_endpoints_input:
                         msg_map[tmpSiteName] = f"  skip site={tmpSiteName} since {scope_input} input endpoint undefined criteria=-disk"
                         continue
-                    # check only when input and output endpoints are different
-                    if tmpSiteSpec.ddm_output[scope_output] != tmpSiteSpec.ddm_input[scope_input]:
-                        tmp_input_endpoint = tmpSiteSpec.ddm_endpoints_input[scope_input].getEndPoint(tmpSiteSpec.ddm_input[scope_input])
+                    # check the endpoint that input is transferred to, only when it differs from the output endpoint.
+                    # Without one the site is skipped below for its endpoints
+                    tmp_transfer_destination = tmpSiteSpec.get_input_transfer_destination(scope_input)
+                    if tmp_transfer_destination is not None and tmpSiteSpec.ddm_output[scope_output] != tmp_transfer_destination:
+                        tmp_input_endpoint = tmpSiteSpec.ddm_endpoints_input[scope_input].getEndPoint(tmp_transfer_destination)
                         if tmp_input_endpoint is not None:
                             tmp_space_size = tmp_input_endpoint["space_usable"]
                             if tmp_space_size < diskThreshold_in:

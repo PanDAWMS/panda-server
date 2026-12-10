@@ -41,11 +41,30 @@ from pandaserver.srvcore.exceptions import SubscriptionRegistrationError
 from pandaserver.taskbuffer import EventServiceUtils, JobUtils
 from pandaserver.taskbuffer.DatasetSpec import DatasetSpec
 from pandaserver.taskbuffer.JobSpec import JobSpec
+from pandaserver.taskbuffer.SiteSpec import SiteSpec
 
 if TYPE_CHECKING:
     # TaskBuffer imports this package, so naming it for real here would close the cycle.
     # Annotations are evaluated at runtime in this tree, so the uses below are quoted.
     from pandaserver.taskbuffer.TaskBuffer import TaskBuffer
+
+
+def no_transfer_destination_message(site_spec: SiteSpec, computing_site: str, scope: str) -> str:
+    """
+    Describe why the input of a job at a queue has nowhere to go.
+
+    :param site_spec: the queue
+    :param computing_site: the queue name the job holds
+    :param scope: the input scope
+    :return: the message, naming the default read RSE as configured
+    """
+    default_read = site_spec.ddm_input.get(scope)
+    if default_read is None:
+        return f"no default read RSE for computingSite={computing_site} scope={scope}"
+    return (
+        f"no RSE to transfer input to for computingSite={computing_site} scope={scope}: "
+        f"the default read RSE {default_read} and the other RSEs of its type are not readable or cannot receive files"
+    )
 
 
 class SetupperAtlasPlugin(SetupperPluginBase):
@@ -1039,13 +1058,13 @@ class SetupperAtlasPlugin(SetupperPluginBase):
 
                 site_spec = self.site_mapper.getSite(job.computingSite)
 
-                # use input RSE with read_lan/0 as destination
+                # send the input to read_lan/0, or to the next RSE of its type while read_lan/0 cannot serve
                 scope_dst_input, _ = select_scope(site_spec, job.prodSourceLabel, job.job_label)
-                ddm_id = site_spec.ddm_input[scope_dst_input]
+                ddm_id = site_spec.get_input_transfer_destination(scope_dst_input)
                 if ddm_id is None:
-                    # no default read endpoint for this scope, so there is nothing to subscribe
-                    # to; passing None on would fail inside Rucio without naming the queue
-                    err_msg = f"no default read RSE for computingSite={job.computingSite} scope={scope_dst_input}"
+                    # nothing to subscribe to; passing None on would fail inside Rucio without naming the queue,
+                    # and subscribing to an RSE in downtime would leave the job waiting for it
+                    err_msg = no_transfer_destination_message(site_spec, job.computingSite, scope_dst_input)
                     tmp_logger.error(err_msg)
                     disp_error[disp] = f"setupper.subscribe_dispatch_data_block() {err_msg}"
                 else:
@@ -1691,7 +1710,13 @@ class SetupperAtlasPlugin(SetupperPluginBase):
             # append site
             dest_site = self.site_mapper.getSite(tmp_job.computingSite)
             scope_dest_input, _ = select_scope(dest_site, tmp_job.prodSourceLabel, tmp_job.job_label)
-            dest_ddm_id = dest_site.ddm_input[scope_dest_input]
+            dest_ddm_id = dest_site.get_input_transfer_destination(scope_dest_input)
+            if dest_ddm_id is None:
+                # nowhere to pin the files; the job does not need them moved since they are ready
+                self.logger.debug(
+                    f"PandaID={tmp_job.PandaID} skip pinning existing files: {no_transfer_destination_message(dest_site, tmp_job.computingSite, scope_dest_input)}"
+                )
+                continue
             map_key_job = (dest_ddm_id, log_sub_ds_name)
             # increment the number of jobs per key
             if map_key_job not in n_jobs_map:
@@ -2058,11 +2083,11 @@ class SetupperAtlasPlugin(SetupperPluginBase):
                         jumbo_job_spec.prodSourceLabel,
                         jumbo_job_spec.job_label,
                     )
-                    end_point = tmp_site_spec.ddm_input[scope_input]
+                    end_point = tmp_site_spec.get_input_transfer_destination(scope_input)
                     if end_point is None:
-                        # no default read endpoint for this scope; raising here reports the queue
+                        # nowhere to send the input; raising here reports the queue
                         # through the except below, which is where a Rucio rejection would land too
-                        raise SubscriptionRegistrationError(f"no default read RSE for computingSite={jumbo_job_spec.computingSite} scope={scope_input}")
+                        raise SubscriptionRegistrationError(no_transfer_destination_message(tmp_site_spec, jumbo_job_spec.computingSite, scope_input))
                     tmp_logger.debug(f"register_dataset_subscription {dispatch_data_block} to {end_point}")
                     rucioAPI.register_dataset_subscription(
                         dispatch_data_block,
