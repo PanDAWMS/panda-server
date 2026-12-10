@@ -26,7 +26,7 @@ from pandaserver.taskbuffer.db_proxy_mods.job_complex_module import (
 from pandaserver.taskbuffer.db_proxy_mods.metrics_module import get_metrics_module
 from pandaserver.taskbuffer.db_proxy_mods.task_event_module import get_task_event_module
 from pandaserver.taskbuffer.db_proxy_mods.task_utils_module import get_task_utils_module
-from pandaserver.taskbuffer.DdmSpec import DOWNTIME_STATUSES
+from pandaserver.taskbuffer.DdmSpec import ACTIVITY_READ_LAN, get_downtime_status
 from pandaserver.taskbuffer.InputChunk import InputChunk
 from pandaserver.taskbuffer.JediDatasetSpec import (
     INPUT_TYPES_var_map,
@@ -2766,7 +2766,7 @@ class TaskComplexModule(BaseModule):
                         detailed_status = res_ddm[0]
                         if not isinstance(detailed_status, dict):
                             detailed_status = json.loads(detailed_status)
-                        if detailed_status.get("read_lan") in DOWNTIME_STATUSES:
+                        if get_downtime_status(detailed_status, ACTIVITY_READ_LAN) is not None:
                             in_downtime = True
                     except Exception:
                         pass

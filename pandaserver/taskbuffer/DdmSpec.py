@@ -4,10 +4,38 @@ ddm endpoint specification object
 """
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 # DDM endpoint activity statuses that indicate downtime (activity disabled)
 DOWNTIME_STATUSES = ("OFF", "TEST")
+
+# Activities in the detailed status of a DDM endpoint, as CRIC's ddmendpointstatus gives them.
+# LAN and WAN are seen from the endpoint. These are not the roles of the endpoint in the
+# astorages of a queue, even if read_lan is spelled the same
+ACTIVITY_READ_LAN = "read_lan"
+ACTIVITY_READ_WAN = "read_wan"
+ACTIVITY_WRITE_LAN = "write_lan"
+ACTIVITY_WRITE_WAN = "write_wan"
+
+
+def get_downtime_status(detailed_status: Mapping[str, Any] | None, activity: str) -> str | None:
+    """
+    Get the status of an activity of a DDM endpoint when it means downtime.
+
+    Args:
+        detailed_status (Mapping | None): The detailed status of the endpoint, activity to status.
+            None or a missing activity counts as available.
+        activity (str): The activity, one of the ACTIVITY_* names.
+    Returns:
+        str or None: The status, e.g. OFF or TEST, when it is one of DOWNTIME_STATUSES, otherwise None.
+    """
+    if not detailed_status:
+        return None
+    status = detailed_status.get(activity)
+    if isinstance(status, str) and status in DOWNTIME_STATUSES:
+        return status
+    return None
 
 
 class DdmSpec(object):

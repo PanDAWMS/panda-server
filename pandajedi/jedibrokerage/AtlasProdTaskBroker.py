@@ -21,7 +21,11 @@ from pandajedi.jedicore.ThreadUtils import (
 from pandajedi.jediddm.DDMInterface import DDMInterface
 from pandajedi.jedirefine import RefinerUtils
 from pandaserver.dataservice import DataServiceUtils
-from pandaserver.taskbuffer.DdmSpec import DOWNTIME_STATUSES
+from pandaserver.taskbuffer.DdmSpec import (
+    ACTIVITY_READ_WAN,
+    ACTIVITY_WRITE_WAN,
+    get_downtime_status,
+)
 from pandaserver.taskbuffer.JediTaskSpec import JediTaskSpec
 from pandaserver.taskbuffer.WorkQueue import WorkQueue
 
@@ -374,15 +378,15 @@ class AtlasProdTaskBrokerThread(WorkerThread):
                                     break
                                 tmp_ddm_endpoint_name = tmpEP["ddm_endpoint_name"]
                                 # check blacklist
-                                read_wan_status = tmpEP["detailed_status"].get("read_wan")
-                                if read_wan_status in DOWNTIME_STATUSES:
+                                read_wan_status = get_downtime_status(tmpEP["detailed_status"], ACTIVITY_READ_WAN)
+                                if read_wan_status is not None:
                                     tmpLog.info(
                                         f"  skip nucleus={tmpNucleus} since {tmp_ddm_endpoint_name} has read_wan={read_wan_status} criteria=-source_blacklist"
                                     )
                                     to_skip = True
                                     break
-                                write_wan_status = tmpEP["detailed_status"].get("write_wan")
-                                if write_wan_status in DOWNTIME_STATUSES:
+                                write_wan_status = get_downtime_status(tmpEP["detailed_status"], ACTIVITY_WRITE_WAN)
+                                if write_wan_status is not None:
                                     tmpLog.info(
                                         f"  skip nucleus={tmpNucleus} since {tmp_ddm_endpoint_name} has write_wan={write_wan_status} criteria=-destination_blacklist"
                                     )

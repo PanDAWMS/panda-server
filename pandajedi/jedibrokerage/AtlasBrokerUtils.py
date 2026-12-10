@@ -22,7 +22,13 @@ from pandaserver.dataservice import DataServiceUtils
 from pandaserver.dataservice.DataServiceUtils import select_scope
 from pandaserver.srvcore.hardware_matching import match_gpu_spec
 from pandaserver.taskbuffer import JobUtils, ProcessGroups, SiteSpec
-from pandaserver.taskbuffer.DdmSpec import DOWNTIME_STATUSES
+from pandaserver.taskbuffer.DdmSpec import (
+    ACTIVITY_READ_LAN,
+    ACTIVITY_READ_WAN,
+    ACTIVITY_WRITE_LAN,
+    ACTIVITY_WRITE_WAN,
+    get_downtime_status,
+)
 from pandaserver.taskbuffer.JediDatasetSpec import JediDatasetSpec
 from pandaserver.taskbuffer.JediTaskSpec import JediTaskSpec
 from pandaserver.taskbuffer.NucleusSpec import NucleusSpec
@@ -1380,17 +1386,16 @@ def check_endpoints_with_blacklist(
         for tmp_input_endpoint in site_spec.ddm_endpoints_input[scope_input].all.values():
             if storage_type and tmp_input_endpoint["type"] != storage_type:
                 continue
-            tmp_read_input_over_lan = tmp_input_endpoint["detailed_status"].get("read_lan")
-            tmp_receive_input_over_wan = tmp_input_endpoint["detailed_status"].get("write_wan")
+            tmp_detailed_status = tmp_input_endpoint["detailed_status"]
             # can read input from local
-            if tmp_read_input_over_lan not in DOWNTIME_STATUSES:
+            if get_downtime_status(tmp_detailed_status, ACTIVITY_READ_LAN) is None:
                 read_input_over_lan = True
             # can receive input from remote to local
             if tmp_site_name not in sites_in_nucleus or (
                 complete_replica_locations and tmp_input_endpoint["ddm_endpoint_name"] not in complete_replica_locations
             ):
                 # satellite sites
-                if tmp_receive_input_over_wan not in DOWNTIME_STATUSES:
+                if get_downtime_status(tmp_detailed_status, ACTIVITY_WRITE_WAN) is None:
                     receive_input_over_wan = True
             else:
                 # NA for nucleus sites when input datasets are already available
@@ -1400,15 +1405,14 @@ def check_endpoints_with_blacklist(
         for tmp_output_endpoint in site_spec.ddm_endpoints_output[scope_output].all.values():
             if storage_type and tmp_output_endpoint["type"] != storage_type:
                 continue
-            tmp_write_output_over_lan = tmp_output_endpoint["detailed_status"].get("write_lan")
-            tmp_send_output_over_wan = tmp_output_endpoint["detailed_status"].get("read_wan")
+            tmp_detailed_status = tmp_output_endpoint["detailed_status"]
             # can write output to local
-            if tmp_write_output_over_lan not in DOWNTIME_STATUSES:
+            if get_downtime_status(tmp_detailed_status, ACTIVITY_WRITE_LAN) is None:
                 write_output_over_lan = True
             # can send output from local to remote
             if tmp_site_name not in sites_in_nucleus:
                 # satellite sites
-                if tmp_send_output_over_wan not in DOWNTIME_STATUSES:
+                if get_downtime_status(tmp_detailed_status, ACTIVITY_READ_WAN) is None:
                     send_output_over_wan = True
             else:
                 # NA for nucleus sites

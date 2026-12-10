@@ -14,7 +14,7 @@ from pandaserver.dataservice import DataServiceUtils
 from pandaserver.dataservice.DataServiceUtils import select_scope
 from pandaserver.srvcore import CoreUtils
 from pandaserver.taskbuffer import EventServiceUtils, JobUtils
-from pandaserver.taskbuffer.DdmSpec import DOWNTIME_STATUSES
+from pandaserver.taskbuffer.DdmSpec import ACTIVITY_WRITE_WAN, get_downtime_status
 from pandaserver.taskbuffer.InputChunk import InputChunk
 from pandaserver.taskbuffer.JediTaskSpec import JediTaskSpec
 
@@ -303,8 +303,8 @@ class AtlasProdJobBroker(JobBrokerBase):
                 default_endpoint_out = tmp_nucleus_dict.get_default_endpoint_out()
                 if not default_endpoint_out:
                     continue
-                receive_output_over_wan = default_endpoint_out["detailed_status"].get("write_wan")
-                if receive_output_over_wan in DOWNTIME_STATUSES:
+                receive_output_over_wan = get_downtime_status(default_endpoint_out["detailed_status"], ACTIVITY_WRITE_WAN)
+                if receive_output_over_wan is not None:
                     nucleus_with_storages_unwritable_over_wan[tmp_name] = receive_output_over_wan
 
         else:
