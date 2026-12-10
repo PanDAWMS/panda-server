@@ -38,6 +38,26 @@ def get_downtime_status(detailed_status: Mapping[str, Any] | None, activity: str
     return None
 
 
+def get_read_activity(endpoint: Mapping[str, Any]) -> str:
+    """
+    Get the activity by which jobs of a queue read an input endpoint, from the access path.
+
+    The path comes from is_local of the relation between the queue and the endpoint: an
+    endpoint at the queue's ATLAS site is read over LAN, any other one over WAN, even when it
+    is listed under read_lan in the astorages of the queue (e.g. the storage of a
+    storageless site).
+
+    Args:
+        endpoint (Mapping): The endpoint as DdmSpec.all holds it. A missing is_local counts as
+            local, as in DdmSpec.add.
+    Returns:
+        str: ACTIVITY_READ_LAN or ACTIVITY_READ_WAN.
+    """
+    if endpoint.get("is_local") == "N":
+        return ACTIVITY_READ_WAN
+    return ACTIVITY_READ_LAN
+
+
 class DdmSpec(object):
     # constructor
     def __init__(self) -> None:
@@ -89,6 +109,23 @@ class DdmSpec(object):
         # Tape
         if relation["is_tape"] == "Y":
             self.tape.add(name)
+
+    def get_readable_endpoints(self) -> list[str]:
+        """
+        Get the endpoints that jobs can read now.
+
+        An endpoint is readable unless its read activity (see get_read_activity) is in
+        downtime. Tape endpoints are always kept, since jobs do not read them: their files are
+        staged to disk first.
+
+        Returns:
+            list: The readable endpoints, in the order of all.
+        """
+        readable = []
+        for name, endpoint in self.all.items():
+            if endpoint.get("is_tape") == "Y" or get_downtime_status(endpoint.get("detailed_status"), get_read_activity(endpoint)) is None:
+                readable.append(name)
+        return readable
 
     def getAllEndPoints(self) -> list[str]:
         """
