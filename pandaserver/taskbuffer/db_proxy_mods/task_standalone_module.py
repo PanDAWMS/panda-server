@@ -3393,7 +3393,7 @@ class TaskStandaloneModule(BaseModule):
                             taskToFinish = False
                         else:
                             tmpLog.debug(
-                                f"to finsh jediTaskID={jediTaskID} goal is reached {taskGoal / 10}.{taskGoal % 10}%<={totalOutputEvents}/{totalInputEvents}"
+                                f"to finish jediTaskID={jediTaskID} goal is reached {taskGoal / 10}.{taskGoal % 10}%<={totalOutputEvents}/{totalInputEvents}"
                             )
                     # append
                     if taskToFinish:

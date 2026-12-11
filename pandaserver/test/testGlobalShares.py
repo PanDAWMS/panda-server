@@ -42,7 +42,7 @@ if __name__ == "__main__":
     try:
         from pandaserver.taskbuffer.JediTaskSpec import JediTaskSpec
     except ImportError:
-        print("Skipped task tests since JEDI module depency not satisfied")
+        print("Skipped task tests since JEDI module dependency not satisfied")
         sys.exit(0)
 
     # create a fake tasks with relevant fields and retrieve its share

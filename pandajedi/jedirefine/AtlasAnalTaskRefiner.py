@@ -176,7 +176,7 @@ class AtlasAnalTaskRefiner(TaskRefinerBase):
             analy_pc_percent = self.taskBufferIF.getConfigValue("taskrefiner", "USER_TASKS_PUSH_STATUS_CHANGES_PERCENT", "jedi", "atlas")
             if analy_pc_percent and random.uniform(0, 100) <= analy_pc_percent:
                 taskParamMap["pushStatusChanges"] = True
-        # disable skipScout fot tasks without for group production role
+        # disable skipScout for tasks without the group production role
         if "skipScout" in taskParamMap and ("official" not in taskParamMap or not taskParamMap["official"]):
             del taskParamMap["skipScout"]
         # max core count

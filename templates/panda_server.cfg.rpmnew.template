@@ -79,7 +79,7 @@ nDBConnection = 1
 # use timeout
 usedbtimeout = True
 
-# timout value
+# timeout value
 dbtimeout = 300
 
 # verbose in bridge
@@ -241,7 +241,7 @@ ei_dbpasswd = FIXME
 # database
 ei_dbname = PandaDB
 
-# timout value
+# timeout value
 ei_dbtimeout = 300
 
 

@@ -101,7 +101,7 @@ class TaskCommandoThread(WorkerThread):
     def __init__(self, taskList: ListWithLock, threadPool: ThreadPool, taskbufferIF: "JediTaskBufferInterface", ddmIF: "DDMInterface", pid: str) -> None:
         # initialize worker with no semaphore
         WorkerThread.__init__(self, None, threadPool, logger)
-        # attributres
+        # attributes
         self.taskList = taskList
         self.taskBufferIF = taskbufferIF
         self.ddmIF = ddmIF
