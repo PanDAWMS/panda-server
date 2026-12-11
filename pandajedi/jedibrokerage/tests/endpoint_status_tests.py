@@ -183,6 +183,42 @@ class TestCheckEndpointsWithBlacklist(unittest.TestCase):
         site = make_site([make_endpoint("IN0", write_wan="OFF"), make_endpoint("IN1", "SCRATCHDISK")], [make_endpoint("OUT")])
         self.assertIn("criteria=-write_wan_blacklist", check(site) or "")
 
+    def test_satellite_with_all_input_in_place(self) -> None:
+        # the data disk holds complete replicas of all input: jobs read them there and nothing is sent to the site
+        site = make_site([make_endpoint("IN", write_wan="OFF")], [make_endpoint("OUT")])
+        self.assertIsNone(check(site, sites_in_nucleus=["NUCLEUS_SITE"], storage_type="DATADISK", complete_replica_locations={"IN"}))
+
+    def test_satellite_with_all_input_in_place_without_remote_source(self) -> None:
+        site = make_site([make_endpoint("IN")], [make_endpoint("OUT")])
+        self.assertIsNone(check(site, remote_source_available=False, complete_replica_locations={"IN"}))
+
+    def test_satellite_with_all_input_at_remote_endpoint(self) -> None:
+        site = make_site(
+            [make_endpoint("IN", write_wan="OFF"), make_endpoint("REMOTE", is_local="N", read_lan="OFF", read_wan="ON", write_wan="OFF")],
+            [make_endpoint("OUT")],
+        )
+        self.assertIsNone(check(site, complete_replica_locations={"REMOTE"}))
+
+    def test_satellite_with_all_input_at_unreadable_endpoint(self) -> None:
+        # jobs cannot read IN0, so its files have to be sent to IN1, which cannot receive them
+        site = make_site([make_endpoint("IN0", read_lan="OFF", write_wan="OFF"), make_endpoint("IN1", write_wan="OFF")], [make_endpoint("OUT")])
+        self.assertIn("criteria=-write_wan_blacklist", check(site, complete_replica_locations={"IN0"}) or "")
+
+    def test_satellite_with_all_input_on_tape(self) -> None:
+        # files on tape are staged to disk first
+        tape = make_endpoint("TAPE", "DATATAPE")
+        tape["is_tape"] = "Y"
+        site = make_site([make_endpoint("IN", write_wan="OFF"), tape], [make_endpoint("OUT")])
+        self.assertIn("criteria=-write_wan_blacklist", check(site, complete_replica_locations={"TAPE"}) or "")
+
+    def test_satellite_with_all_input_elsewhere(self) -> None:
+        site = make_site([make_endpoint("IN", write_wan="OFF")], [make_endpoint("OUT")])
+        self.assertIn("criteria=-write_wan_blacklist", check(site, complete_replica_locations={"ELSEWHERE"}) or "")
+
+    def test_satellite_with_all_input_in_place_still_sends_output(self) -> None:
+        site = make_site([make_endpoint("IN", write_wan="OFF")], [make_endpoint("OUT", read_wan="OFF")])
+        self.assertIn("criteria=-read_wan_blacklist", check(site, complete_replica_locations={"IN"}) or "")
+
 
 class TestReadableEndpointsInDataLocality(unittest.TestCase):
     def setUp(self) -> None:
