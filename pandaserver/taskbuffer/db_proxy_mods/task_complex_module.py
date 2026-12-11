@@ -2953,7 +2953,7 @@ class TaskComplexModule(BaseModule):
                 tmp_num_waiting_files = 0
                 for i_duplication_cycle in range(5000):  # avoid infinite loop just in case
                     tmp_log.debug(
-                        f"jediTaskID={jedi_task_id} to read {num_files_to_read_for_the_chunk} files from datasetID={dataset_id} in attmpt={i_duplication_cycle + 1} "
+                        f"jediTaskID={jedi_task_id} to read {num_files_to_read_for_the_chunk} files from datasetID={dataset_id} in attempt={i_duplication_cycle + 1} "
                         f"with ramCount={input_chunk.ramCount} orderBy={order_by_policy} isSEQ={tmp_dataset_spec.isSeqNumber()} "
                         f"same_master={to_be_used_with_same_master}"
                     )

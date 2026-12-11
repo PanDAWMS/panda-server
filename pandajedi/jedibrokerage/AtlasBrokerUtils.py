@@ -1335,7 +1335,7 @@ def resolve_cmt_config(queue_name: str, cmt_config: str, base_platform: str | No
     """
     resolve cmt config at a given queue_name
     :param queue_name: queue name
-    :param cmt_config: cmt confing to resolve
+    :param cmt_config: cmt config to resolve
     :param base_platform: base platform
     :param sw_map: software map
     :return: resolved cmt config or None if unavailable or valid

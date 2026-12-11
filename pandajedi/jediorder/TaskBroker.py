@@ -143,7 +143,7 @@ class TaskCheckerThread(WorkerThread):
     ) -> None:
         # initialize worker with no semaphore
         WorkerThread.__init__(self, None, threadPool, logger)
-        # attributres
+        # attributes
         self.taskList = taskList
         self.taskBufferIF = taskbufferIF
         self.ddmIF = ddmIF.getInterface(vo)
@@ -226,7 +226,7 @@ class TaskBrokerThread(WorkerThread):
     ) -> None:
         # initialize worker with no semaphore
         WorkerThread.__init__(self, None, threadPool, logger)
-        # attributres
+        # attributes
         self.taskList = taskList
         self.taskBufferIF = taskbufferIF
         self.ddmIF = ddmIF.getInterface(vo)

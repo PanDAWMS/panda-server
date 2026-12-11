@@ -185,7 +185,7 @@ class cacheSchedConfig:
             raise
 
     def queueDictPythonise(self, queueDict: dict[str, Any], deepCopy: bool = True) -> dict[str, Any]:
-        """Turn queue dictionary with SQL text fields into a more stuctured python representation"""
+        """Turn queue dictionary with SQL text fields into a more structured python representation"""
         if deepCopy:
             structDict = deepcopy(queueDict)
         else:

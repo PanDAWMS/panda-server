@@ -176,7 +176,7 @@ class DataCarouselRequestSpec(SpecBase):
         Get the dictionary parsed by the parameters attribute in JSON
         Possible parameters:
             "reuse_rule" (bool): reuse DDM rule instead of submitting new one
-            "resub_from" (int): resubmitted from this oringal request ID
+            "resub_from" (int): resubmitted from this original request ID
             "prev_src" (str): previous source RSE
             "prev_dst" (str): previous destination RSE
             "excluded_dst_list" (list[str]): list of excluded destination RSEs
@@ -388,7 +388,7 @@ def get_resubmit_request_spec(dc_req_spec: DataCarouselRequestSpec, exclude_prev
     Get a new request spec to resubmit according to original request spec
 
     Args:
-        dc_req_spec (DataCarouselRequestSpec): oringal spec of the request
+        dc_req_spec (DataCarouselRequestSpec): original spec of the request
         exclude_prev_dst (bool): whether to exclude previous destination
 
     Returns:
@@ -2100,7 +2100,7 @@ class DataCarouselInterface(object):
 
     def _queued_requests_tasks_to_dataframe(self, queued_requests: list[tuple[DataCarouselRequestSpec, list[JediTaskSpec]]]) -> pl.DataFrame:
         """
-        Transfrom Data Carousel queue requests and their tasks into dataframe
+        Transform Data Carousel queue requests and their tasks into dataframe
 
         Args:
             queued_requests (list): list of tuples in form of (queued_request, [taskspec1, taskspec2, ...])

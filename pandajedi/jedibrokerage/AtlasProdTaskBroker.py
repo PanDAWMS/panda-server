@@ -119,7 +119,7 @@ class AtlasProdTaskBrokerThread(WorkerThread):
     ) -> None:
         # initialize worker with no semaphore
         WorkerThread.__init__(self, None, threadPool, logger)
-        # attributres
+        # attributes
         self.inputList = inputList
         self.taskBufferIF = taskbufferIF
         self.ddmIF = ddmIF

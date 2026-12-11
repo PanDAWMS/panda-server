@@ -801,7 +801,7 @@ class FetchData(object):
             user_dict: dict[str, Any] = dict()
             # MetricsDB
             mdb = MetricsDB(self.tbuf)
-            # get analysis site classification evalutation
+            # get analysis site classification evaluation
             ase_dict = mdb.get_metrics("analy_site_eval", "site", fresher_than_minutes_ago=120)
             if ase_dict is None:
                 tmp_log.warning("failed to get analy_site_eval from DB; skipped")

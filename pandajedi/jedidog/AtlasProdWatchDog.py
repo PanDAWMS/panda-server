@@ -397,7 +397,7 @@ class AtlasProdWatchDog(TypicalWatchDogBase):
         tmpRet = self.taskBufferIF.throttleJobsInPausedTasks_JEDI(self.vo, self.prodSourceLabel)
         if tmpRet is None:
             # failed
-            gTmpLog.error("failed to thottle jobs in paused tasks")
+            gTmpLog.error("failed to throttle jobs in paused tasks")
         else:
             for jediTaskID, pandaIDs in tmpRet.items():
                 gTmpLog.info(f"throttled jobs in paused jediTaskID={jediTaskID} successfully")

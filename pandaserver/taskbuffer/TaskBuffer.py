@@ -403,7 +403,7 @@ class TaskBuffer(_DBProxyAPI):
                     # set relocation flag
                     if job.computingSite != "NULL" and job.relocationFlag != 2:
                         job.relocationFlag = 1
-                    # protection agains empty jobParameters
+                    # protection against empty jobParameters
                     if job.jobParameters in ["", None, "NULL"]:
                         job.jobParameters = " "
                     # set country group and nJobs (=taskID)

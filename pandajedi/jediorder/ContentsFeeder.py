@@ -111,7 +111,7 @@ class ContentsFeederThread(WorkerThread):
     ) -> None:
         # initialize worker with no semaphore
         WorkerThread.__init__(self, None, threadPool, logger)
-        # attributres
+        # attributes
         self.taskDsList = taskDsList
         self.taskBufferIF = taskbufferIF
         self.ddmIF = ddmIF
