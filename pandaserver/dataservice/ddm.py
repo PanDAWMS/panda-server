@@ -143,7 +143,7 @@ class RucioAPI:
 
         Parameters:
         dataset_name (str): Dataset name
-        strip_slash (bool): Wheter to strip trailing slash (about continer collection) in data_name
+        strip_slash (bool): Whether to strip trailing slash (about container collection) in data_name
 
         Returns:
         tuple: A tuple containing scope and dataset name

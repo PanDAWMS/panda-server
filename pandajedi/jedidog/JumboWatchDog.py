@@ -106,7 +106,7 @@ class JumboWatchDog:
                 # increase priority for jumbo disabled
                 if taskData["useJumbo"] == JediTaskSpec.enum_useJumbo["disabled"] and taskData["currentPriority"] < prioWhenDisabled:
                     self.taskBufferIF.changeTaskPriorityPanda(jediTaskID, prioWhenDisabled)
-                    self.log.info(f"component={self.component} priority boost to {prioWhenDisabled} after disabing jumbo in in jediTaskID={jediTaskID}")
+                    self.log.info(f"component={self.component} priority boost to {prioWhenDisabled} after disabling jumbo in jediTaskID={jediTaskID}")
                 # increase priority when close to completion
                 if (
                     taskData["nEvents"] > 0

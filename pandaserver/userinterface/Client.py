@@ -93,7 +93,7 @@ class HttpClient:
 
     def _prepare_ssl(self, use_https: bool) -> tuple[tuple[str, str] | None, bool | str]:
         """Prepare SSL configuration based on HTTPS usage and verification settings."""
-        cert = None  # no certificate by default when no HTTS or using oidc headers
+        cert = None  # no certificate by default when no HTTPS or using oidc headers
         verify: bool | str = True  # validate against default system CA certificates
 
         if use_https:

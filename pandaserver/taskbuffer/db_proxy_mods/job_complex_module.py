@@ -174,7 +174,7 @@ class JobComplexModule(BaseModule):
                         ret = "alreadydone"
                     elif oldJobStatus == "transferring" and jobStatus == "holding" and jobDispatcherErrorDiag in [None, ""]:
                         # skip transferring -> holding
-                        tmp_log.debug("skip to set holding since it is alredy in transferring")
+                        tmp_log.debug("skip to set holding since it is already in transferring")
                         ret = "alreadydone"
                     elif (
                         oldJobStatus == "holding"

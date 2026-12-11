@@ -54,7 +54,7 @@ class AtlasProdTaskRefiner(TaskRefinerBase):
                 tmpStr += f"tot_num_unprocessed_events_AES={nEvents} target_num_events_AES={minNumEvents} last_AES_task_time={lastTaskTime} "
                 tmpStr += f"num_pending_tasks_AES={nPendingTasks} max_pending_tasks_AES={maxPending} "
                 tmpLog.info(tmpStr)
-                # not chane many tasks at once
+                # not change many tasks at once
                 if lastTaskTime is None or (lastTaskTime < naive_utcnow() - datetime.timedelta(minutes=5)):
                     if minNumEvents is not None and nEvents < minNumEvents and maxPending is not None and (maxPending is None or maxPending > nPendingTasks):
                         autoEsConversion = True

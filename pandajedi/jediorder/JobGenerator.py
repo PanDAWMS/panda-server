@@ -2470,12 +2470,12 @@ class JobGeneratorThread(WorkerThread):
                         exec(f"streamLFNsMap['{tmpPatt}']=streamLFNsMap['{tmpStream}']{tmpRange}", globals())
                     except Exception:
                         pass
-        # loop over all streams to collect transient and final steams
+        # loop over all streams to collect transient and final streams
         transientStreamCombo = {}
         streamToDelete = {}
         if isMerging:
             for streamName in streamLFNsMap.keys():
-                # collect transient and final steams
+                # collect transient and final streams
                 if streamName is not None and not streamName.startswith("TRN_"):
                     counterStreamName = "TRN_" + streamName
                     if streamName == "LOG_MERGE" and "TRN_LOG0" in streamLFNsMap:

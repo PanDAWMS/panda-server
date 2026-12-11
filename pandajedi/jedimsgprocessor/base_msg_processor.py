@@ -23,7 +23,7 @@ class BaseMsgProcPlugin(SimpleMsgProcPluginBase):
         """
         set up JEDI TaskBuffer interface
         """
-        # set nDBConnection = n_threads to avoid DBProxy blocking amongs threads
+        # set nDBConnection = n_threads to avoid DBProxy blocking among threads
         n_db_conns = getattr(self, "n_threads", 1)
         self.tbIF = JediTaskBuffer(None, nDBConnection=n_db_conns)
 
