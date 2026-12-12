@@ -1387,7 +1387,9 @@ def check_endpoints_with_blacklist(
     :param sites_in_nucleus: list of sites in nucleus
     :param remote_source_available: if remote source is available
     :param storage_type: type of storage
-    :param complete_replica_locations: set of locations with complete replicas for all datasets
+    :param complete_replica_locations: set of locations with complete replicas for all datasets. An input
+        endpoint of the site in it needs no input transfer when it is not a tape endpoint and jobs can read it,
+        also at satellite sites: jobs read the files in place
 
     :return: description of blacklisted reason or None
     """
@@ -1404,18 +1406,22 @@ def check_endpoints_with_blacklist(
                 continue
             tmp_detailed_status = tmp_input_endpoint["detailed_status"]
             # can read input, over LAN or WAN depending on where the endpoint is
-            if get_downtime_status(tmp_detailed_status, get_read_activity(tmp_input_endpoint)) is None:
+            is_readable = get_downtime_status(tmp_detailed_status, get_read_activity(tmp_input_endpoint)) is None
+            if is_readable:
                 read_input = True
+            has_all_input = complete_replica_locations is not None and tmp_input_endpoint["ddm_endpoint_name"] in complete_replica_locations
             # input may have to be transferred to the site
-            if tmp_site_name not in sites_in_nucleus or (
-                complete_replica_locations and tmp_input_endpoint["ddm_endpoint_name"] not in complete_replica_locations
-            ):
-                # satellite sites
-                needs_input_transfer = True
-            else:
+            if tmp_site_name in sites_in_nucleus and (not complete_replica_locations or has_all_input):
                 # NA for nucleus sites when input datasets are already available
                 receive_input_over_wan = True
                 remote_source_available = True
+            elif has_all_input and is_readable and tmp_input_endpoint["is_tape"] != "Y":
+                # jobs read complete replicas of all input in place, with no transfer to the site or remote source
+                receive_input_over_wan = True
+                remote_source_available = True
+            else:
+                # satellite sites
+                needs_input_transfer = True
         # can receive input from remote at the endpoint that setupper sends it to
         if needs_input_transfer and not receive_input_over_wan and site_spec.get_input_transfer_destination(scope_input) is not None:
             receive_input_over_wan = True
