@@ -38,6 +38,8 @@ global_task_buffer: TaskBuffer = None  # type: ignore[assignment]
 
 # most rows one get_job_rows or get_dataset_rows call returns. A task with more is cut there, and the answer says so
 MAX_TASK_ROWS = 1000
+# dataset types are lowercase identifiers, e.g. input, pseudo_input, tmpl_output
+DATASET_TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 
 
 def init_task_buffer(task_buffer: TaskBuffer) -> None:
@@ -1742,6 +1744,15 @@ def get_datasets_and_files(
     """
     tmp_logger = LogWrapper(_logger, f"get_datasets_and_files < task_id={task_id} dataset_types={dataset_types} dataset_only={dataset_only} >")
     tmp_logger.debug("Start")
+
+    invalid_types = [dataset_type for dataset_type in dataset_types if not DATASET_TYPE_PATTERN.fullmatch(dataset_type)]
+    if invalid_types:
+        message = (
+            f"Invalid dataset_types {invalid_types}: each type must be a lowercase identifier such as 'input'. "
+            "In GET requests pass a list as repeated parameters (dataset_types=input&dataset_types=output), not as a JSON string"
+        )
+        tmp_logger.error(message)
+        return generate_response(False, message=message)
 
     data = global_task_buffer.get_files_in_datasets(task_id, dataset_types, dataset_only)
     if data is None:
