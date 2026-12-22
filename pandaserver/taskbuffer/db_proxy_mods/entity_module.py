@@ -1267,7 +1267,16 @@ class EntityModule(BaseModule):
             if var_map_insert:
                 sql_insert = "INSERT INTO ATLAS_PANDA.SCHEDCONFIG_JSON (panda_queue, data, last_update) VALUES (:pq, :data, :last_update) "
                 tmp_log.debug("start inserts")
-                self.cur.executemany(sql_insert + comment, var_map_insert)
+                for var_map in var_map_insert:
+                    try:
+                        self.cur.execute(sql_insert + comment, var_map)
+                    except Exception as e:
+                        # existing_queues was read before this transaction started, so a concurrent
+                        # upsertQueuesInJSONSchedconfig() call can insert the same panda_queue in
+                        # between - not a real conflict, the row is there either way
+                        if not self.is_unique_violation_exception(e):
+                            raise
+                        tmp_log.debug(f"skip insert for {var_map[':pq']} since another caller already inserted it")
                 tmp_log.debug("finished inserts")
 
             # delete inactive queues
